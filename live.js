@@ -612,8 +612,11 @@
   function weekCheckinValues(item, cp) {
     if (!item) return { ratings: [], answers: [], mentor: false };
     const data = D.read("checkins", item), lines = String(item.fields?.Summary || "").split("\n");
+    // An answer can span several lines, so take everything between its question and the next one.
+    const starts = cp.qs.map(q => lines.indexOf(q));
     const answers = cp.qs.map((q, i) => {
-      const at = lines.indexOf(q), a = at >= 0 ? String(lines[at + 1] || "") : "";
+      const at = starts[i], next = starts.slice(i + 1).find(n => n > at);
+      const a = at >= 0 ? lines.slice(at + 1, next ?? lines.length).join("\n").trim() : "";
       if (a && a !== "-") return a;
       return i === 0 ? String(data.need || "") : i === cp.qs.length - 1 ? String(data.saw || "") : "";
     });
