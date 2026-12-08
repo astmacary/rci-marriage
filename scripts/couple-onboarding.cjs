@@ -196,7 +196,12 @@ async function run(log = console.log) {
         const upn = await accountName(member.objectId, graphToken);
         principals.push(number((await sp.call("web/ensureuser", { logonName: "i:0#.f|membership|" + upn })).Id));
       }
-      await coupleAccess(principals, itemPath(couples, row.Id));
+      const rosterPath = itemPath(couples, row.Id);
+      await privateItem(rosterPath, [
+        ...[...leaders].filter(id => !principals.includes(id)).map(id => [id, getRole("Read")]),
+        ...principals.map(id => [id, getRole("Contribute")])
+      ]);
+      await coupleAccess(principals, rosterPath);
       repaired++;
     }
     log("Re-applied couple access for " + repaired + " couples.");
