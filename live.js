@@ -1,4 +1,5 @@
 /* Live data stays in memory and SharePoint. The demo never starts this code. */
+/* Built from src/live/ by scripts/build-live.cjs. Edit those files, not this one. */
 (async function () {
   if (window.RCI_APP.DEMO) return;
   const C = window.RCI_CONFIG, D = window.RCIData, esc = D.escape;
@@ -1148,6 +1149,112 @@
       ind.style.height = "0"; h = 0;
     });
   })();
+  // Buttons with data-live="name": one action each. An action returns early when it does not apply.
+  const ACTIONS = {
+    "watch-leader-video": async target => { await startLeaderVideo(target); },
+    "upload-leader-video": async target => {
+      if (!(state.view === "leaders" && !state.videoUploading)) return;
+      const link = typeof prompt === "function" ? prompt(`Paste the Dropbox share link for the ${target.dataset.month} leader video`) : "";
+      if (!link) return;
+      state.videoUploading = true; state.message = "Saving the video link…"; render();
+      try { await addLeaderVideo(target.dataset.month, link); state.message = "Leader video added."; }
+      catch (error) { state.message = error.status ? "Couldn’t save the video link. " + notice(error) : error.message; }
+      finally { state.videoUploading = false; render(); }
+      return;
+    },
+    "signin": async target => { await auth.loginRedirect({ scopes, redirectUri: C.redirectUri }); },
+    "push-on": async target => { await changePush(true); },
+    "push-off": async target => {
+      await changePush(false);
+      try { localStorage.removeItem(pushDoneKey); } catch { /* Storage can be unavailable. */ }
+      render();
+    },
+    "couple-onboard-open": async target => {
+      if (!(state.view === "leaders" && state.lists.onboarding && !state.errors.onboarding)) return;
+      state.addCouple = true; render(); document.getElementById("new-couple-name")?.focus();
+    },
+    "couple-onboard-close": async target => { state.addCouple = false; render(); },
+    "couple-onboard-refresh": async target => { if (!(state.view === "leaders")) return; await load("onboarding"); await load("couples"); render(); },
+    "profile-edit": async target => { state.profileEdit = !state.profileEdit; render(); },
+    "gathering-edit-open": async target => {
+      const g = gatherings().find(x => x.itemId === target.dataset.id);
+      if (!g || !canRemoveGathering(g)) return;
+      state.gEditId = g.itemId; state.gaOpen = true; render();
+      document.querySelector('[data-form="gathering-edit"]')?.scrollIntoView({ behavior: "smooth", block: "center" }); return;
+    },
+    "gathering-cancel": async target => { state.gEditId = ""; state.gaOpen = false; render(); },
+    "gathering-del": async target => {
+      const g = gatherings().find(x => x.itemId === target.dataset.id);
+      if (!g || !canRemoveGathering(g) || !confirm(`Remove “${g.text}” from the calendar?`)) return;
+      target.disabled = true;
+      try {
+        const fields = D.parse((state.rows.content || []).find(row => String(row.id) === g.itemId));
+        await graph(`${base("content")}/items/${encodeURIComponent(g.itemId)}`, { method: "DELETE" });
+        if (fields.flyerItemId) { try { await graph(`sites/${state.site.id}/lists/${encodeURIComponent("Site Assets")}/drive/items/${encodeURIComponent(fields.flyerItemId)}`, { method: "DELETE" }); } catch { /* Calendar item was removed; stale file can be cleaned up later. */ } }
+        await load("content");
+      } catch (error) { state.message = notice(error); }
+      render(); return;
+    },
+    "toggle-mentor": async target => {
+      if (!(state.leaderMode && isLeader())) return;
+      const c = allCouples().find(x => x.itemId === target.dataset.id); if (!c) return;
+      target.disabled = true;
+      const on = !isMentor(c);
+      await updateCouple({ AppData: JSON.stringify({ ...c.app, isMentor: on }) }, c);
+      try { await mentorAccess(c, on); state.message = on ? "Marked as a mentor couple. They can now see their Branch numbers." : "Mentor couple removed, and their dashboard access was taken away."; }
+      catch (error) { state.message = (on ? "Marked as a mentor couple, but their list access couldn’t be set: " : "Removed, but their list access couldn’t be changed: ") + (error.message || notice(error)); }
+      render();
+    },
+    "mentor-branch": async target => {
+      if (!(state.leaderMode && isLeader())) return;
+      const c = allCouples().find(x => x.itemId === target.dataset.id), name = String(document.getElementById("mentor-branch")?.value || "").trim().slice(0, 60);
+      if (!c || !name) return;
+      target.disabled = true;
+      for (const m of [c, ...menteesOf(c)]) await graph(`${base("couples")}/items/${encodeURIComponent(m.itemId)}/fields`, { method: "PATCH", body: JSON.stringify({ Branch: name }) });
+      await load("couples"); state.message = `Branch set to ${name}.`; render();
+    },
+    "assign-mentor": async target => {
+      if (!(state.leaderMode && isLeader())) return;
+      const c = allCouples().find(x => x.itemId === target.dataset.id), sel = document.getElementById("assign-mentor");
+      const m = allCouples().find(x => x.itemId === sel?.value);
+      if (!c) return;
+      target.disabled = true;
+      await updateCouple(m ? { MentorCouple: emailsOf(m).join(";"), ...(m.branch ? { Branch: m.branch } : {}) } : { MentorCouple: null }, c);
+      state.message = m ? `Assigned to ${pairNameOf(m)}.` : "Mentor assignment removed."; render();
+    },
+    "react": async target => {
+      const b = String(target.dataset.branch || ""), kind = target.dataset.kind, id = String(target.dataset.id || "").replace(/\D/g, "");
+      if (!["heart", "up", "down"].includes(kind) || !id || (!isLeader() && b !== profile()?.branch)) return;
+      target.disabled = true;
+      if (target.dataset.mine) await graph(`${base("messages")}/items/${encodeURIComponent(target.dataset.mine)}`, { method: "DELETE" });
+      else await graph(`${base("messages")}/items`, { method: "POST", body: JSON.stringify({ fields: { Title: `react:${id}:${kind}`, Branch: b, Message: "", AuthorName: myName() } }) });
+      await load("messages"); render();
+    },
+    "delete-message": async target => {
+      if (!confirm("Delete this message? This can’t be undone.")) return;
+      target.disabled = true;
+      await graph(`${base("messages")}/items/${encodeURIComponent(target.dataset.id)}`, { method: "DELETE" });
+      await load("messages"); render();
+    },
+    "mentor-contacted": async target => {
+      target.disabled = true;
+      await graph(`${base("mentorRequests")}/items/${encodeURIComponent(target.dataset.id)}/fields`, { method: "PATCH", body: JSON.stringify({ Status: "Contacted" }) });
+      await load("mentorRequests"); render();
+    },
+    "mentor-request": async target => {
+      const c = profile(); if (!c) throw new Error("No couple profile");
+      target.disabled = true;
+      await graph(`${base("mentorRequests")}/items`, { method: "POST", body: JSON.stringify({ fields: { Title: "Mentor request", CoupleKey: String(c.coupleKey || ""), Branch: String(c.branch || ""), Status: "New" } }) });
+      state.mentorSent = true; render();
+    },
+    "signout": async target => {
+      if (push.busy) return;
+      try { await changePush(false); } catch { /* Signing out still goes ahead if this device can't be unsubscribed. */ }
+      controller.abort(); controller = new AbortController(); const account = state.account;
+      state.account = null; state.rows = {}; state.journal = null; state.shared = []; state.site = null; render();
+      await auth.logoutRedirect({ account, postLogoutRedirectUri: C.redirectUri });
+    }
+  };
   document.addEventListener("click", async event => {
     const pick = event.target.closest("[data-couple]");
     if (pick) { state.coupleFrom = ["leaders", "mentor"].includes(state.view) ? state.view : "branch"; state.leaderMode = state.view === "leaders"; state.coupleId = pick.dataset.couple; state.view = "couple"; render(); window.scrollTo?.(0, 0); return; }
@@ -1162,106 +1269,9 @@
     const view = event.target.closest("[data-view]");
     if (view && !state.loading) { if (view.dataset.view === "gather") state.gcal = null; state.view = view.dataset.view; state.message = ""; window.scrollTo?.(0, 0); await loadView(); window.scrollTo?.(0, 0); return; }
     const target = event.target.closest("[data-live]"); if (!target) return;
-    if (target.dataset.live === "watch-leader-video") { await startLeaderVideo(target); return; }
-    if (target.dataset.live === "upload-leader-video" && state.view === "leaders" && !state.videoUploading) {
-      const link = typeof prompt === "function" ? prompt(`Paste the Dropbox share link for the ${target.dataset.month} leader video`) : "";
-      if (!link) return;
-      state.videoUploading = true; state.message = "Saving the video link…"; render();
-      try { await addLeaderVideo(target.dataset.month, link); state.message = "Leader video added."; }
-      catch (error) { state.message = error.status ? "Couldn’t save the video link. " + notice(error) : error.message; }
-      finally { state.videoUploading = false; render(); }
-      return;
-    }
-    try {
-      if (target.dataset.live === "signin") await auth.loginRedirect({ scopes, redirectUri: C.redirectUri });
-      if (target.dataset.live === "push-on") await changePush(true);
-      if (target.dataset.live === "push-off") {
-        await changePush(false);
-        try { localStorage.removeItem(pushDoneKey); } catch { /* Storage can be unavailable. */ }
-        render();
-      }
-      if (target.dataset.live === "couple-onboard-open" && state.view === "leaders" && state.lists.onboarding && !state.errors.onboarding) {
-        state.addCouple = true; render(); document.getElementById("new-couple-name")?.focus();
-      }
-      if (target.dataset.live === "couple-onboard-close") { state.addCouple = false; render(); }
-      if (target.dataset.live === "couple-onboard-refresh" && state.view === "leaders") { await load("onboarding"); await load("couples"); render(); }
-      if (target.dataset.live === "profile-edit") { state.profileEdit = !state.profileEdit; render(); }
-      if (target.dataset.live === "gathering-edit-open") {
-        const g = gatherings().find(x => x.itemId === target.dataset.id);
-        if (!g || !canRemoveGathering(g)) return;
-        state.gEditId = g.itemId; state.gaOpen = true; render();
-        document.querySelector('[data-form="gathering-edit"]')?.scrollIntoView({ behavior: "smooth", block: "center" }); return;
-      }
-      if (target.dataset.live === "gathering-cancel") { state.gEditId = ""; state.gaOpen = false; render(); return; }
-      if (target.dataset.live === "gathering-del") {
-        const g = gatherings().find(x => x.itemId === target.dataset.id);
-        if (!g || !canRemoveGathering(g) || !confirm(`Remove “${g.text}” from the calendar?`)) return;
-        target.disabled = true;
-        try {
-          const fields = D.parse((state.rows.content || []).find(row => String(row.id) === g.itemId));
-          await graph(`${base("content")}/items/${encodeURIComponent(g.itemId)}`, { method: "DELETE" });
-          if (fields.flyerItemId) { try { await graph(`sites/${state.site.id}/lists/${encodeURIComponent("Site Assets")}/drive/items/${encodeURIComponent(fields.flyerItemId)}`, { method: "DELETE" }); } catch { /* Calendar item was removed; stale file can be cleaned up later. */ } }
-          await load("content");
-        } catch (error) { state.message = notice(error); }
-        render(); return;
-      }
-      if (target.dataset.live === "toggle-mentor" && state.leaderMode && isLeader()) {
-        const c = allCouples().find(x => x.itemId === target.dataset.id); if (!c) return;
-        target.disabled = true;
-        const on = !isMentor(c);
-        await updateCouple({ AppData: JSON.stringify({ ...c.app, isMentor: on }) }, c);
-        try { await mentorAccess(c, on); state.message = on ? "Marked as a mentor couple. They can now see their Branch numbers." : "Mentor couple removed, and their dashboard access was taken away."; }
-        catch (error) { state.message = (on ? "Marked as a mentor couple, but their list access couldn’t be set: " : "Removed, but their list access couldn’t be changed: ") + (error.message || notice(error)); }
-        render();
-      }
-      if (target.dataset.live === "mentor-branch" && state.leaderMode && isLeader()) {
-        const c = allCouples().find(x => x.itemId === target.dataset.id), name = String(document.getElementById("mentor-branch")?.value || "").trim().slice(0, 60);
-        if (!c || !name) return;
-        target.disabled = true;
-        for (const m of [c, ...menteesOf(c)]) await graph(`${base("couples")}/items/${encodeURIComponent(m.itemId)}/fields`, { method: "PATCH", body: JSON.stringify({ Branch: name }) });
-        await load("couples"); state.message = `Branch set to ${name}.`; render();
-      }
-      if (target.dataset.live === "assign-mentor" && state.leaderMode && isLeader()) {
-        const c = allCouples().find(x => x.itemId === target.dataset.id), sel = document.getElementById("assign-mentor");
-        const m = allCouples().find(x => x.itemId === sel?.value);
-        if (!c) return;
-        target.disabled = true;
-        await updateCouple(m ? { MentorCouple: emailsOf(m).join(";"), ...(m.branch ? { Branch: m.branch } : {}) } : { MentorCouple: null }, c);
-        state.message = m ? `Assigned to ${pairNameOf(m)}.` : "Mentor assignment removed."; render();
-      }
-      if (target.dataset.live === "react") {
-        const b = String(target.dataset.branch || ""), kind = target.dataset.kind, id = String(target.dataset.id || "").replace(/\D/g, "");
-        if (!["heart", "up", "down"].includes(kind) || !id || (!isLeader() && b !== profile()?.branch)) return;
-        target.disabled = true;
-        if (target.dataset.mine) await graph(`${base("messages")}/items/${encodeURIComponent(target.dataset.mine)}`, { method: "DELETE" });
-        else await graph(`${base("messages")}/items`, { method: "POST", body: JSON.stringify({ fields: { Title: `react:${id}:${kind}`, Branch: b, Message: "", AuthorName: myName() } }) });
-        await load("messages"); render();
-      }
-      if (target.dataset.live === "delete-message") {
-        if (!confirm("Delete this message? This can’t be undone.")) return;
-        target.disabled = true;
-        await graph(`${base("messages")}/items/${encodeURIComponent(target.dataset.id)}`, { method: "DELETE" });
-        await load("messages"); render();
-      }
-      if (target.dataset.live === "mentor-contacted") {
-        target.disabled = true;
-        await graph(`${base("mentorRequests")}/items/${encodeURIComponent(target.dataset.id)}/fields`, { method: "PATCH", body: JSON.stringify({ Status: "Contacted" }) });
-        await load("mentorRequests"); render();
-      }
-      if (target.dataset.live === "mentor-request") {
-        const c = profile(); if (!c) throw new Error("No couple profile");
-        target.disabled = true;
-        await graph(`${base("mentorRequests")}/items`, { method: "POST", body: JSON.stringify({ fields: { Title: "Mentor request", CoupleKey: String(c.coupleKey || ""), Branch: String(c.branch || ""), Status: "New" } }) });
-        state.mentorSent = true; render();
-      }
-      if (target.dataset.live === "signout") {
-        if (push.busy) return;
-        try { await changePush(false); } catch { /* Signing out still goes ahead if this device can't be unsubscribed. */ }
-        controller.abort(); controller = new AbortController(); const account = state.account;
-        state.account = null; state.rows = {}; state.journal = null; state.shared = []; state.site = null; render();
-        await auth.logoutRedirect({ account, postLogoutRedirectUri: C.redirectUri });
-      }
-    } catch (error) { state.message = notice(error); render(); }
+    const action = ACTIONS[target.dataset.live]; if (!action) return;
+    try { await action(target); }
+    catch (error) { state.message = notice(error); render(); }
   });
   document.addEventListener("change", async event => {
     if (event.target.id === "branch-view" && isLeader()) { state.branchView = event.target.value; render(); return; }
