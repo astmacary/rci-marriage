@@ -162,3 +162,12 @@ test('journal notes are separate items, limited to the couple, oldest first', ()
   ];
   assert.deepEqual(D.notes(items, couple).map(n => n.text), ['first', 'second']);
 });
+test('spouse side uses the Microsoft account ID before the roster email', () => {
+  const c = D.read('couples', { fields: { Spouse1Email: 'one@x.org', Spouse2Email: 'two@x.org',
+    AppData: JSON.stringify({ kind: 'couple', members: [{ objectId: 'ID-ONE' }, { objectId: 'id-two' }] }) } });
+  // Sign-in name differs from the roster email (UPN vs mail): the account ID still finds spouse 2.
+  assert.equal(D.side(c, 'j.two@corp.x.org', 'ID-TWO'), 'spouse2');
+  assert.equal(D.side(c, 'whatever@x.org', 'id-one'), 'spouse1');
+  // No ID match falls back to the email columns.
+  assert.equal(D.side(c, 'two@x.org', 'someone-else'), 'spouse2');
+});

@@ -245,11 +245,18 @@
     state.loading = false; render();
   }
   // The signed-in spouse's side of the couple row, and the other spouse's details.
-  const mySide = () => D.side(profile(), state.account?.username) || "spouse1";
+  const mySide = () => D.side(profile(), state.account?.username, oid()) || "spouse1";
   const spouseOf = () => { const c = profile(); if (!c) return null; const two = mySide() === "spouse2";
     return { name: two ? c.spouse1Name : c.spouse2Name, photo: two ? c.photo1 : c.photo2, email: two ? c.email1 : c.email2 }; };
   const spouseFirst = () => String(spouseOf()?.name || "").trim().split(/\s+/)[0] || "";
+  // The signed-in person's couple. Worked out once per roster load (and per account), not on every call.
+  let profileCache = { rows: null, account: null, value: null };
   function profile() {
+    if (profileCache.rows === state.rows.couples && profileCache.account === state.account) return profileCache.value;
+    profileCache = { rows: state.rows.couples, account: state.account, value: findProfile() };
+    return profileCache.value;
+  }
+  function findProfile() {
     const email = (state.account?.username || "").toLowerCase();
     return (state.rows.couples || []).map(item => D.read("couples", item)).find(data => data.kind === "couple" && data.active !== false &&
       ((Array.isArray(data.members) && data.members.some(member => member.objectId && String(member.objectId).toLowerCase() === String(oid()).toLowerCase())) ||
@@ -347,13 +354,13 @@
   // Each journal note is its own item inside the couple's private journal folder, so it keeps the folder's
   // couple-only permissions and the folder's single text field never fills up.
   const journalList = () => `web/lists/getbytitle('${C.lists.reveals.replace(/'/g, "''")}')`;
-  async function addJournalNote(entry, couple) {
-    const folder = await sp(`${journalList()}/items(${Number(couple.journalItemId)})/Folder?$select=ServerRelativeUrl`);
+  async function addJournalNote(entry, couple, silent = false) {
+    const folder = await sp(`${journalList()}/items(${Number(couple.journalItemId)})/Folder?$select=ServerRelativeUrl`, { silent });
     if (!folder?.ServerRelativeUrl) throw new Error("Your journal folder couldn’t be found. Refresh and try again.");
     const result = await sp(`${journalList()}/AddValidateUpdateItemUsingPath`, { method: "POST", body: JSON.stringify({
       listItemCreateInfo: { FolderPath: { DecodedUrl: folder.ServerRelativeUrl }, UnderlyingObjectType: 0 },
       formValues: [{ FieldName: "Title", FieldValue: "note:" + entry.id }, { FieldName: "AppData", FieldValue: JSON.stringify({ ...entry, coupleKey: String(couple.coupleKey || "") }) }],
-      bNewDocumentUpdate: false }) });
+      bNewDocumentUpdate: false }), silent });
     if (!Array.isArray(result?.value) || result.value.some(field => field.HasException)) throw new Error("The note couldn’t be saved. Please try again.");
   }
   // One-time move of notes saved inside the folder's own field (the old format) into their own items.
@@ -366,7 +373,7 @@
       const idOf = entry => String(entry.id || entry.date || "");
       for (const entry of legacy) {
         if (!state.notes.some(note => note.id === idOf(entry)))
-          await addJournalNote({ version: 1, kind: "journal-entry", id: idOf(entry), date: String(entry.date || ""), text: String(entry.text || "") }, couple);
+          await addJournalNote({ version: 1, kind: "journal-entry", id: idOf(entry), date: String(entry.date || ""), text: String(entry.text || "") }, couple, true);
       }
       const moved = D.notes(await rows("reveals"), couple);
       state.notes = moved;
@@ -376,7 +383,7 @@
   }
   // Both answers side by side, the signed-in spouse first.
   function pair(entry) {
-    const mine = D.side(profile(), state.account?.username);
+    const mine = D.side(profile(), state.account?.username, oid());
     const [me, them] = mine === "spouse2" ? [entry.spouse2, entry.spouse1] : [entry.spouse1, entry.spouse2];
     const col = (label, text) => `<div style="flex:1 1 220px;background:var(--fig-soft);border-radius:12px;padding:12px"><p class="label" style="margin:0 0 6px">${label}</p><p style="white-space:pre-wrap;margin:0">${esc(text) || '<span class="sub">Nothing shared.</span>'}</p></div>`;
     return `<article style="border-top:1px solid var(--line);padding-top:12px"><p class="sub" style="margin:0 0 4px">${esc(entry.date)}</p>${entry.title && entry.kind === "reveal" ? `<p style="margin:0 0 8px"><b>${esc(entry.title)}</b></p>` : ""}<div style="display:flex;gap:10px;flex-wrap:wrap">${col(mine ? "You" : "Spouse 1", me)}${col(mine ? "Your spouse" : "Spouse 2", them)}</div></article>`;
@@ -795,14 +802,16 @@
   // SharePoint access level for a call. "write" (items only) is all couples ever use;
   // "manage" (Full Control) is only for leaders changing mentor couples' list permissions.
   const SP_SCOPES = { write: "AllSites.Write", manage: "AllSites.FullControl" };
-  async function spToken(level) {
+  // silent: never open a sign-in pop-up (for work the person didn't tap to start).
+  async function spToken(level, silent = false) {
     const request = { scopes: [`https://${C.siteHost}/${SP_SCOPES[level]}`], account: state.account };
-    try { return (await auth.acquireTokenSilent(request)).accessToken; } catch { return (await auth.acquireTokenPopup(request)).accessToken; }
+    try { return (await auth.acquireTokenSilent(request)).accessToken; }
+    catch (error) { if (silent) throw error; return (await auth.acquireTokenPopup(request)).accessToken; }
   }
-  async function sp(path, opts = {}, level = "write") {
+  async function sp(path, { silent = false, ...opts } = {}, level = "write") {
     const url = new URL(`https://${C.siteHost}${C.sitePath}/_api/${path}`);
     if (url.hostname !== C.siteHost) throw new Error("Unexpected data destination");
-    const res = await fetch(url, { ...opts, headers: { Authorization: "Bearer " + await spToken(level), Accept: "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata", ...(opts.headers || {}) } });
+    const res = await fetch(url, { ...opts, headers: { Authorization: "Bearer " + await spToken(level, silent), Accept: "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata", ...(opts.headers || {}) } });
     if (!res.ok) { const body = await res.json().catch(() => null); const e = new Error(body?.["odata.error"]?.message?.value || `SharePoint returned ${res.status}.`); e.status = res.status; throw e; }
     return res.status === 204 ? null : res.json().catch(() => null);
   }
