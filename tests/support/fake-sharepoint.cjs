@@ -97,7 +97,7 @@ class FakeSharePoint {
     const auth = token ?? String(headers.authorization || "").replace(/^Bearer /, "");
     const body = typeof options.body === "string" && options.body ? JSON.parse(options.body) : options.body;
     const who = this.identity(auth);
-    const json = (status, data) => new Response(data === undefined || status === 204 ? null : JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+    const json = (status, data) => (process.env.FAKE_DEBUG && status >= 400 && console.error("FAKE", status, who?.name || who?.app, method, url.pathname, data?.error || ""), new Response(data === undefined || status === 204 ? null : JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } }));
     if (url.hostname === "identity.local") return json(200, { access_token: url.searchParams.get("resource")?.includes("sharepoint") || url.searchParams.get("client_id") ? "onboarding" : "sync" });
     if (url.href.startsWith("https://rci-push-")) { this.pushes.push(body); return json(200, {}); }
     if (!who) return json(401, { error: "unauthenticated" });
@@ -112,6 +112,8 @@ class FakeSharePoint {
     const path = decodeURIComponent(url.pathname);
     if (path === `/v1.0/sites/${this.host}:${this.sitePath}`) return json(200, { id: "site" });
     if (path === "/v1.0/sites/site/lists") return json(200, { value: this.lists.filter(list => this.canSeeList(who, list)).map(list => ({ id: list.id, displayName: list.name })) });
+    let u = path.match(/^\/v1\.0\/users\/([0-9a-f-]{36})$/);
+    if (u) { const user = this.users.find(x => x.oid === u[1]); return user ? json(200, { id: user.oid, userPrincipalName: user.upn }) : json(404, {}); }
     if (path === "/v1.0/users") {
       const wanted = [...String(url.searchParams.get("$filter")).matchAll(/'([^']+)'/g)].map(m => m[1].toLowerCase());
       return json(200, { value: this.users.filter(user => wanted.includes(user.upn) || wanted.includes(user.mail)).map(user => ({ id: user.oid, userPrincipalName: user.upn, mail: user.mail })) });
@@ -155,6 +157,11 @@ class FakeSharePoint {
       const u = this.users.find(x => x.upn === login || x.mail === login);
       return u ? json(200, { Id: u.spId, Email: u.mail, UserPrincipalName: u.upn, LoginName: "i:0#.f|membership|" + u.upn }) : json(404, {});
     }
+    if (path === "web/lists" && method === "POST") {
+      if (!this.isOwner(who)) this.fail(403, "cannot create lists");
+      if (this.list(body.Title)) this.fail(409, "exists");
+      const list = this.addList(body.Title, { unique: false }); return json(201, { Id: list.id, Title: list.name });
+    }
     if (path === "web/folders" && method === "POST") {
       const journal = this.lists.find(list => body.ServerRelativeUrl.startsWith(list.rootUrl + "/"));
       const name = body.ServerRelativeUrl.slice(journal.rootUrl.length + 1);
@@ -195,6 +202,12 @@ class FakeSharePoint {
       if (!this.canCreate(who, list)) this.fail(403, "cannot add");
       return json(201, this.spItem(list, this.addItem(list.name, body, who)));
     }
+    if (rest === "/fields" && method === "POST") { ensureManage(); return json(201, { Title: body.Title }); }
+    if ((m = rest.match(/^\/breakroleinheritance\(copyRoleAssignments=(true|false)/))) {
+      ensureManage();
+      if (!list.unique) { const copy = m[1] === "true" ? new Map([...this.effective(list, null)].map(([k, v]) => [k, new Set(v)])) : new Map(); list.unique = true; list.assignments = copy; }
+      return json(200, {});
+    }
     if (rest === "/roleassignments") return json(200, { value: assignmentsOf(list.unique ? list.assignments : this.effective(list, null)) });
     if ((m = rest.match(/^\/roleassignments\/(add|remove)roleassignment\(principalid=(\d+),roledefid=(\d+)\)$/))) {
       ensureManage();
@@ -224,10 +237,12 @@ class FakeSharePoint {
       ensureManage();
       item.unique = true; item.assignments = new Map(); return json(200, {});
     }
-    if ((m = sub.match(/^\/roleassignments\/addroleassignment\(principalid=(\d+),roledefid=(\d+)\)$/))) {
+    if ((m = sub.match(/^\/roleassignments\/(add|remove)roleassignment\(principalid=(\d+),roledefid=(\d+)\)$/))) {
       ensureManage();
       if (!item.unique) this.fail(400, "inherits permissions");
-      const roles = item.assignments.get(Number(m[1])) || new Set(); roles.add(Number(m[2])); item.assignments.set(Number(m[1]), roles);
+      const roles = item.assignments.get(Number(m[2])) || new Set();
+      if (m[1] === "add") roles.add(Number(m[3])); else roles.delete(Number(m[3]));
+      item.assignments.set(Number(m[2]), roles);
       return json(200, {});
     }
     return json(404, {});

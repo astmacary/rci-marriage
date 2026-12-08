@@ -133,7 +133,9 @@ async function month(membersMode) {
   await app.dana.open("branch");
   note(app.dana.text().includes("Hello Olive Branch!"), "Dana (mentor, same Branch) sees Adam's message");
   if (msg) { await app.dana.tap("react", { id: String(msg.id), kind: "heart", branch: "Olive" }); note(w.site.list("Branch Messages").items.some(i => i.fields.Title === `react:${msg.id}:heart`), "Dana hearts Adam's message"); }
+  await app.adam.open("branch");
   await app.adam.tap("mentor-request");
+  await runJob(w, R + "/scripts/pilot-sync.cjs");
   note(w.site.list("Mentor Requests").items.length === 1, `Adam's mentor request is saved (${app.adam.text().match(/(Request sent[^.]*\.|SharePoint has not[^.]*\.|The connection[^.]*\.)/)?.[0]})`);
   // Leader gathering date + dashboards
   await runJob(w, R + "/scripts/pilot-sync.cjs");
@@ -146,6 +148,8 @@ async function month(membersMode) {
   note(/Retreat interest\s*1/.test(lt), "Leader dashboard: Retreat interest shows 1");
   note(/Open mentor requests\s*1/.test(lt), "Leader dashboard shows the open mentor request");
   note(/Olive.{0,40}Carl &amp; Dana|Olive.{0,60}Carl & Dana/.test(lt) || leader.html.includes("Carl &amp; Dana"), "Leader Branch health lists the Olive mentor couple");
+  // A mentor couple opening the app fresh, straight onto their dashboard.
+  app.carl = await openApp(w.site, w.people.carl, w.config);
   await app.carl.open("mentor");
   const ct = app.carl.text();
   note(ct.includes("Adam & Beth") || app.carl.html.includes("Adam &amp; Beth"), "Carl's mentor dashboard lists the Harts");
@@ -156,27 +160,50 @@ async function month(membersMode) {
   await app.beth.open("profile"); await app.beth.tap("profile-edit");
   r = await app.beth.submit("profile", { phone: "555-0101", birthday: "1990-05-04", anniversary: "2015-06-20", contact: "Text", gathering: "In person" });
   note(hart.fields.Spouse2Phone === "555-0101" && !hart.fields.Spouse1Phone, `Beth saves her Profile to the Spouse 2 columns (${r})`);
+  // Privacy: other couples never get phones or emails; the mentor couple and leaders do.
+  await runJob(w, R + "/scripts/pilot-sync.cjs");
+  const directoryJson = JSON.stringify(w.site.list("Couple Directory")?.items.map(i => i.fields) || []);
+  note(directoryJson.includes("Adam Hart") && !/@|555-0101/.test(directoryJson), "Couple Directory has names but no emails or phones");
+  const oluRow = await w.site.fetch(`https://graph.microsoft.com/v1.0/sites/site/lists/${w.site.list("Couples").id}/items/${olu.id}?$expand=fields`, {}, "user:" + w.people.adam.oid);
+  note(oluRow.status === 404, `Adam can't read the Olus' roster row (status ${oluRow.status})`);
+  await app.adam.open("branch"); await app.adam.openCouple(olu.id);
+  note(app.adam.text().includes("Carl Olu") && !app.adam.text().includes("carl@church.test"), "Adam can open the Olus' couple page, without their email");
+  await app.carl.open("mentor"); await app.carl.openCouple(hart.id);
+  note(app.carl.text().includes("555-0101") && app.carl.text().includes("beth@church.test"), "Carl (their mentor) sees Beth's phone and email");
+  await leader.open("leaders"); await leader.openCouple(hart.id);
+  note(leader.text().includes("555-0101"), "The leader sees Beth's phone");
+  await app.adam.open("gather");
+  note(!app.adam.text().includes("555-0101"), "Gatherings never shows phone numbers");
   return notes;
 }
 
-// Checks that depend on how couples are given access (see the README's permissions notes).
-const KNOWN_GAPS = {
-  "Adam's Branch page names his mentor couple": "Couples roster rows are private to each couple",
-  "Carl's mentor dashboard lists the Harts": "Couples roster rows are private to each couple",
-  "Beth saves her Profile to the Spouse 2 columns": "Onboarding gives couples read-only access to their own roster row"
-};
-const MEMBER_ONLY = ["Adam sees the Olive Branch messages card", "Adam posts a Branch message", "Dana (mentor, same Branch) sees Adam's message",
-  "Dana hearts Adam's message", "Adam's mentor request is saved", "Leader dashboard shows the open mentor request", "Carl's mentor dashboard loads without errors"];
-
-for (const [mode, membersMode] of [["couples are site Members", true], ["couples have only onboarding's access", false]]) {
+// The real site gives couples only what onboarding grants; the second setup checks nothing depends on that.
+for (const [mode, membersMode] of [["couples have only onboarding's access", false], ["couples are also site Members", true]]) {
   test(`rehearsal: one month of the ministry (${mode})`, { timeout: 120000 }, async t => {
     const notes = await month(membersMode);
-    for (const [msg, ok] of notes) {
-      const name = msg.replace(/ \(.*\)$/, "");
-      const gap = Object.keys(KNOWN_GAPS).find(k => name.startsWith(k));
-      const memberGap = !membersMode && MEMBER_ONLY.some(k => name.startsWith(k));
-      const todo = gap ? KNOWN_GAPS[gap] : memberGap ? "Needs couples to have access to this list" : undefined;
-      await t.test(msg, todo ? { todo } : {}, () => assert.ok(ok, msg));
-    }
+    for (const [msg, ok] of notes) if (msg) await t.test(msg, () => assert.ok(ok, msg));
   });
 }
+
+test("repair mode gives couples onboarded before this change the access they now need", { timeout: 60000 }, async () => {
+  const { w } = await setup();
+  const { ROLE } = w;
+  const couples = w.site.list("Couples"), hart = couples.items.find(i => i.fields.Title.includes("Hart"));
+  const adam = w.people.adam.spId, beth = w.people.beth.spId;
+  // Put the Harts back the way the old onboarding left them: read-only row, no Directory or Branch Messages access.
+  for (const id of [adam, beth]) {
+    hart.assignments.set(id, new Set([ROLE.read]));
+    w.site.list("Couple Directory").assignments.delete(id);
+    w.site.list("Branch Messages").assignments.delete(id);
+  }
+  const app = await openApp(w.site, w.people.beth, w.config);
+  await app.open("profile"); await app.tap("profile-edit");
+  assert.notEqual(await app.submit("profile", { phone: "555-0199", birthday: "", anniversary: "", contact: "", gathering: "" }), "Saving to SharePoint…");
+  w.env.RCI_ONBOARDING_ENABLED = "repair";
+  const logs = await runJob(w, path.join(R, "scripts", "couple-onboarding.cjs"));
+  assert.match(logs.join(" "), /Re-applied couple access for 2 couples/);
+  await app.open("profile"); await app.tap("profile-edit");
+  assert.equal(await app.submit("profile", { phone: "555-0199", birthday: "", anniversary: "", contact: "", gathering: "" }), "Saving to SharePoint…");
+  assert.equal(hart.fields.Spouse2Phone, "555-0199");
+  for (const list of ["Couple Directory", "Branch Messages"]) assert.ok(w.site.list(list).assignments.get(beth)?.size, list);
+});

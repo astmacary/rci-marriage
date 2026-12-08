@@ -1,3 +1,9 @@
+  // The site's lists this person can see, by app name.
+  async function findLists() {
+    const lists = await pages(`sites/${state.site.id}/lists?$select=id,displayName`);
+    for (const [key, name] of Object.entries(C.lists)) state.lists[key] = lists.find(list => list.displayName === name)?.id;
+    state.listsCheckedAt = Date.now();
+  }
   async function loadView() {
     state.loading = true; render();
     try {
@@ -5,23 +11,27 @@
       if (state.view === "leaders" && !isLeader()) state.view = "today";
       if (!state.site) {
         state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
-        const lists = await pages(`sites/${state.site.id}/lists?$select=id,displayName`);
-        for (const [key, name] of Object.entries(C.lists)) state.lists[key] = lists.find(list => list.displayName === name)?.id;
+        await findLists();
       }
       let needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
         : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
         : state.view === "checkin" ? ["checkins", "couples"]
         : state.view === "journal" ? ["couples", "content", "pilotIntake"]
         : state.view === "orchard" ? ["couples", "content", "pilotIntake"]
-        : state.view === "branch" ? ["couples", "messages"]
+        : state.view === "branch" ? ["couples", "messages", "pilotIntake"]
         : ["couple", "profile"].includes(state.view) ? ["couples"]
         : state.view === "grow" ? ["content", "couples", "pilotIntake"]
         : state.view === "gather" ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
       // Mentor screens: check the roster first, and skip the mentor-only lists for couples who aren't mentors.
       if (state.view === "mentor" && !isLeader()) {
-        await load("couples");
+        await Promise.all([load("couples"), state.lists.directory ? load("directory") : null]);
         if (!isMentor(myCouple())) { state.view = "profile"; needed = ["couples"]; }
       }
+      // Screens that show other couples read the Couple Directory too.
+      if (needed.includes("couples") && C.lists.directory && !isLeader()) needed = [...needed, "directory"];
+      // Access can be granted while the app is open (a couple becomes a mentor couple, the Directory is created),
+      // so look the lists up again when this screen needs one the app hasn't seen yet.
+      if (needed.some(key => C.lists[key] && !state.lists[key]) && Date.now() - (state.listsCheckedAt || 0) > 30000) await findLists();
       const tasks = needed.map(load);
       if (state.view === "leaders" && state.lists.onboarding) tasks.push(load("onboarding"));
       await Promise.all(tasks);

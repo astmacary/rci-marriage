@@ -80,6 +80,19 @@ A separate site from Productions, so marriage data never sits next to other mini
 ### Privacy, said plainly
 Item-level permissions keep couples' writing away from other couples and from leaders. **Site owners and tenant admins can still technically open any list.** Keep site ownership to one or two named admins plus the flow service account, never give leaders *Design* or *Full Control* on the private lists, and tell couples this in onboarding.
 
+## Couple access and privacy
+Couples only get the SharePoint access onboarding grants them:
+
+* **Their own roster row** (Couples list): they can edit it. Leaders can read every row. A mentor couple can read the rows of the couples assigned to them, which is how they see phones and emails; the app grants and removes that when a leader assigns a mentor couple.
+* **Couple Directory**: read access for every couple. The pilot sync fills it from the roster with names, Branch, mentor couple, photos, birthdays and anniversary, **never phones, emails or contact preferences**. Onboarding creates this list if it doesn't exist.
+* **Their journal folder**, their own items in Prompt Answers, Sunday Check-ins and Pilot Intake, read access to Monthly Content, and Branch Messages.
+* **Mentor requests** are saved privately in Pilot Intake; the pilot sync passes them to Mentor Requests, which only mentor couples and leaders can read.
+
+After updating `scripts/couple-onboarding.cjs`, redeploy the functions and run onboarding **once** with `RCI_ONBOARDING_ENABLED=repair`. That re-applies this access for every couple already on the roster. Then set it back to `true`.
+
+## Testing
+`npm test` runs everything, including `tests/rehearsal.test.cjs`: a month of the ministry against a fake SharePoint (in `tests/support/`) that enforces permissions like the real site, with a movable clock. It runs the real app, pilot sync and onboarding. The Power Automate flows (reveals, shared check-ins) are simulated there, so check them by hand after changing them.
+
 ## Updating the app
 Edit the relevant app files, bump `APP_VERSION` in `index.html` and `CACHE` in `sw.js` together, then push to `main`. GitHub Pages republishes in about a minute.
 

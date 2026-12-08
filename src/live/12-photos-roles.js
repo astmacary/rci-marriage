@@ -35,13 +35,31 @@
   function myPhotoChain() { const c = profile(); return [c ? (mySide() === "spouse2" ? c.photo2 : c.photo1) : "", "me"].filter(Boolean).join("|"); }
   function myName() { const c = profile(); return (c ? (mySide() === "spouse2" ? c.spouse2Name : c.spouse1Name) : "") || state.account?.name || ""; }
   // Mentor couples are marked in each couple's AppData (isMentor); assignment uses the MentorCouple column (mentor emails).
-  const allCouples = () => (state.rows.couples || []).map(item => ({ ...D.read("couples", item), app: D.parse(item), title: item.fields?.Title || "" }))
+  // Full roster rows this person can read: every couple for leaders; for others, their own couple
+  // (and, for mentor couples, their Branch couples).
+  const rosterRows = () => (state.rows.couples || []).map(item => ({ ...D.read("couples", item), app: D.parse(item), title: item.fields?.Title || "" }))
     .filter(c => c.kind === "couple" && c.active !== false);
+  const usesDirectory = () => !isLeader() && !!state.lists.directory && !state.errors.directory;
+  // Every couple in the ministry. Leaders use the roster; everyone else uses the Couple Directory, which
+  // the pilot sync fills without phones or emails, with their own couple's full row in its place.
+  const allCouples = () => {
+    if (!usesDirectory()) return rosterRows();
+    const own = rosterRows();
+    return (state.rows.directory || []).map(item => D.parse(item)).filter(c => c.kind === "couple" && c.active !== false).map(entry => {
+      const full = own.find(c => c.itemId === entry.itemId);
+      const app = { isMentor: !!entry.isMentor, members: entry.members || [] };
+      return full ? { ...full, mentorItemId: entry.mentorItemId, app: { ...full.app, ...app } } : { ...entry, app, title: "" };
+    });
+  };
+  // Phone and email for a couple, only when this person can read their roster row (leaders, their mentor couple).
+  const contactOf = itemId => (state.rows.couples || []).map(item => D.read("couples", item)).find(c => c.itemId === String(itemId)) || null;
   const isMentor = c => !!c?.app?.isMentor;
   const isLeader = () => (C.leaderIds || []).includes(String(oid() || ""));
   const leaderCouple = (list = allCouples()) => list.find(c => (c.app?.members || []).some(m => (C.leaderIds || []).includes(String(m.objectId))));
   const emailsOf = c => (c?.memberEmails || []).map(e => String(e).toLowerCase());
-  const mentorOf = (c, list = allCouples()) => { if (isMentor(c)) { const lc = leaderCouple(list); return lc && lc.itemId !== c.itemId ? lc : null; } const want = String(c?.mentorCouple || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
+  const mentorOf = (c, list = allCouples()) => { if (isMentor(c)) { const lc = leaderCouple(list); return lc && lc.itemId !== c.itemId ? lc : null; }
+    if (c?.mentorItemId) return list.find(m => m.itemId === c.mentorItemId && m.itemId !== c.itemId) || null;
+    const want = String(c?.mentorCouple || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
     return want.length ? list.find(m => m.itemId !== c.itemId && emailsOf(m).some(e => want.includes(e))) || null : null; };
   const menteesOf = (m, list = allCouples()) => list.filter(c => c.itemId !== m.itemId && mentorOf(c, list)?.itemId === m.itemId);
   const pairNameOf = c => [c?.spouse1Name, c?.spouse2Name].map(n => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(" & ") || c?.title || "Couple";
@@ -65,22 +83,37 @@
     if (!res.ok) { const body = await res.json().catch(() => null); const e = new Error(body?.["odata.error"]?.message?.value || `SharePoint returned ${res.status}.`); e.status = res.status; throw e; }
     return res.status === 204 ? null : res.json().catch(() => null);
   }
-  async function mentorAccess(c, on) {
-    const READ = 1073741826, CONTRIBUTE = 1073741827;
-    for (const email of emailsOf(c)) {
-      const user = await sp("web/ensureuser", { method: "POST", body: JSON.stringify({ logonName: `i:0#.f|membership|${email}` }) }, "manage");
-      for (const key of ["participation", "rsvps", "mentorRequests"]) {
-        const list = `web/lists/getbytitle('${C.lists[key].replace(/'/g, "''")}')`;
-        const info = await sp(`${list}?$select=HasUniqueRoleAssignments`, {}, "manage");
-        if (!info?.HasUniqueRoleAssignments) continue; // already inherits site access
-        if (on) await sp(`${list}/roleassignments/addroleassignment(principalid=${user.Id},roledefid=${READ})`, { method: "POST" }, "manage");
-        else await sp(`${list}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${READ})`, { method: "POST" }, "manage").catch(() => null);
-      }
-      // Branch leaders can add (and remove) their Branch's dates on the Gatherings calendar.
-      const content = `web/lists/getbytitle('${C.lists.content.replace(/'/g, "''")}')`;
-      if ((await sp(`${content}?$select=HasUniqueRoleAssignments`, {}, "manage"))?.HasUniqueRoleAssignments) {
-        if (on) await sp(`${content}/roleassignments/addroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" }, "manage");
-        else await sp(`${content}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" }, "manage").catch(() => null);
-      }
-    }
+  const READ = 1073741826, CONTRIBUTE = 1073741827;
+  const listPath = key => `web/lists/getbytitle('${C.lists[key].replace(/'/g, "''")}')`;
+  // A couple's SharePoint user IDs. Looked up by email, which SharePoint matches even when it differs from the sign-in name.
+  async function principalsOf(c) {
+    const ids = [];
+    for (const email of emailsOf(c)) ids.push((await sp("web/ensureuser", { method: "POST", body: JSON.stringify({ logonName: email }) }, "manage")).Id);
+    return ids;
   }
+  async function setRole(path, principalId, role, on) {
+    if (on) await sp(`${path}/roleassignments/addroleassignment(principalid=${principalId},roledefid=${role})`, { method: "POST" }, "manage");
+    else await sp(`${path}/roleassignments/removeroleassignment(principalid=${principalId},roledefid=${role})`, { method: "POST" }, "manage").catch(() => null);
+  }
+  // A list that inherits the site's permissions gets its own (keeping everyone's current access) so a mentor couple can be added.
+  async function ownPermissions(path) {
+    if (!(await sp(`${path}?$select=HasUniqueRoleAssignments`, {}, "manage"))?.HasUniqueRoleAssignments)
+      await sp(`${path}/breakroleinheritance(copyRoleAssignments=true,clearSubscopes=false)`, { method: "POST" }, "manage");
+  }
+  // A mentor couple can read one Branch couple's roster row (their phones and emails), or no longer can.
+  async function contactAccess(couple, mentor, on) {
+    const row = `${listPath("couples")}/items(${Number(couple.itemId)})`;
+    for (const id of await principalsOf(mentor)) await setRole(row, id, READ, on);
+  }
+  // Gives (or removes) a mentor couple's access: the lists behind their dashboard numbers, adding their Branch's
+  // dates to the Gatherings calendar, and their Branch couples' contact details.
+  async function mentorAccess(c, on) {
+    const ids = await principalsOf(c);
+    for (const key of ["participation", "rsvps", "mentorRequests", "content"]) {
+      const role = key === "content" ? CONTRIBUTE : READ;
+      if (on) await ownPermissions(listPath(key));
+      for (const id of ids) await setRole(listPath(key), id, role, on);
+    }
+    for (const mentee of menteesOf(c)) await contactAccess(mentee, c, on);
+  }
+

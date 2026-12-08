@@ -88,9 +88,23 @@ async function directoryAccount(person, accessToken) {
   return { ...person, objectId: lower(matches[0].id), upn: lower(matches[0].userPrincipalName) };
 }
 
+// A spouse's sign-in name from their Microsoft account ID.
+async function accountName(objectId, accessToken) {
+  if (!guid.test(String(objectId))) throw new Error("Invalid roster member");
+  const url = new URL("/v1.0/users/" + encodeURIComponent(objectId), graphOrigin);
+  url.searchParams.set("$select", "id,userPrincipalName");
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000), headers: { Authorization: "Bearer " + accessToken } });
+  if (!response.ok) throw new Error("Directory lookup failed (" + response.status + ")");
+  const upn = lower((await response.json()).userPrincipalName);
+  if (!upn) throw new Error("Directory lookup failed");
+  return upn;
+}
+
 async function run(log = console.log) {
   const { RCI_ONBOARDING_CLIENT_ID, RCI_ONBOARDING_SITE, RCI_ONBOARDING_LEADER_IDS, RCI_ONBOARDING_ENABLED } = process.env;
-  if (!["true", "probe"].includes(RCI_ONBOARDING_ENABLED)) return;
+  // "true": set up queued couples. "probe": check access only. "repair": re-apply couple access for every
+  // couple already on the roster (run once after updating this script), then stop.
+  if (!["true", "probe", "repair"].includes(RCI_ONBOARDING_ENABLED)) return;
   if (!RCI_ONBOARDING_SITE) throw new Error("Set RCI_ONBOARDING_SITE");
   if (!RCI_ONBOARDING_LEADER_IDS) throw new Error("Set RCI_ONBOARDING_LEADER_IDS");
   if (!RCI_ONBOARDING_CLIENT_ID) throw new Error("Set RCI_ONBOARDING_CLIENT_ID");
@@ -104,7 +118,7 @@ async function run(log = console.log) {
   const queue = list("Couple Onboarding"), couples = list("Couples"), journal = list("Couple Journal");
   const requests = await sp.all(queue + "/items?$select=Id,Title,AppData,AuthorId&$top=200");
   const pending = requests.filter(row => leaders.has(Number(row.AuthorId)) && ["queued", "processing"].includes(parse(row.AppData).status)).slice(0, 5);
-  if (!pending.length && RCI_ONBOARDING_ENABLED !== "probe") return;
+  if (!pending.length && RCI_ONBOARDING_ENABLED === "true") return;
   const graphToken = await token(graphOrigin, RCI_ONBOARDING_CLIENT_ID);
   const owner = number((await sp.call("web/associatedownergroup?$select=Id")).Id);
   const roles = Object.fromEntries((await sp.all("web/roledefinitions?$select=Id,Name")).map(row => [row.Name, number(row.Id)]));
@@ -144,6 +158,50 @@ async function run(log = console.log) {
     throw new Error("Journal parent is not restricted to owners");
   const rootPath = journalMeta.RootFolder?.ServerRelativeUrl;
   if (!rootPath?.startsWith(site.pathname + "/Lists/")) throw new Error("Unexpected journal root");
+  // Lists every couple uses beyond their own items. The Couple Directory holds what couples may see about
+  // each other (names, Branch, mentor couple, photos, birthdays, anniversary; never phones or emails);
+  // the pilot sync fills it from the roster. Branch Messages is shared by all couples.
+  const directory = list("Couple Directory"), messages = list("Branch Messages");
+  const exists = async path => { try { await sp.call(path + "?$select=Id"); return true; } catch (error) { if (error.status !== 404) throw error; return false; } };
+  const restrict = async (path, keepExisting) => {
+    const row = await sp.call(path + "?$select=HasUniqueRoleAssignments");
+    if (!row.HasUniqueRoleAssignments) await sp.call(path + "/breakroleinheritance(copyRoleAssignments=" + keepExisting + ",clearSubscopes=false)", {});
+    await grant(path, owner, getRole("Full Control"));
+  };
+  // Everything one couple needs, given to each spouse. Their roster row is theirs to edit.
+  const coupleAccess = async (principals, rosterPath) => {
+    for (const id of principals) {
+      await grant(rosterPath, id, getRole("Contribute"));
+      for (const source of sourceLists) await grant(source, id, getRole("Contribute"));
+      await grant(list("Monthly Content"), id, getRole("Read"));
+      await grant(directory, id, getRole("Read"));
+      await grant(messages, id, getRole("Contribute"));
+    }
+  };
+  if (RCI_ONBOARDING_ENABLED !== "probe") {
+    if (!await exists(directory)) {
+      await sp.call("web/lists", { Title: "Couple Directory", BaseTemplate: 100 });
+      await sp.call(directory + "/fields", { Title: "AppData", FieldTypeKind: 3 });
+    }
+    await restrict(directory, false);
+    await restrict(messages, true);
+  }
+  if (RCI_ONBOARDING_ENABLED === "repair") {
+    let repaired = 0;
+    for (const row of await sp.all(couples + "/items?$select=Id,AppData&$top=200")) {
+      const app = parse(row.AppData);
+      if (app.kind !== "couple" || app.active === false || !Array.isArray(app.members)) continue;
+      const principals = [];
+      for (const member of app.members) {
+        const upn = await accountName(member.objectId, graphToken);
+        principals.push(number((await sp.call("web/ensureuser", { logonName: "i:0#.f|membership|" + upn })).Id));
+      }
+      await coupleAccess(principals, itemPath(couples, row.Id));
+      repaired++;
+    }
+    log("Re-applied couple access for " + repaired + " couples.");
+    return;
+  }
   if (RCI_ONBOARDING_ENABLED === "probe") {
     for (const id of leaders) {
       const person = await sp.call("web/getuserbyid(" + id + ")?$select=Email,UserPrincipalName");
@@ -186,7 +244,9 @@ async function run(log = console.log) {
           onboardingFolder: leaf, onboardingIds: spouses.map(person => person.objectId) })
       });
       const rosterPath = itemPath(couples, roster.Id);
-      await privateItem(rosterPath, [...new Set([...leaders, ...spouses.map(person => person.principalId)])].map(id => [id, getRole("Read")]));
+      // Private row: leaders can read it, the couple can edit it. Other couples see only the Couple Directory.
+      await privateItem(rosterPath, [...[...leaders].filter(id => !spouses.some(person => person.principalId === id)).map(id => [id, getRole("Read")]),
+        ...spouses.map(person => [person.principalId, getRole("Contribute")])]);
       const folderPath = name => "web/GetFolderByServerRelativePath(decodedurl='" +
         encodeURIComponent((rootPath + "/" + name).replace(/'/g, "''")) + "')";
       const findFolder = async name => {
@@ -221,10 +281,7 @@ async function run(log = console.log) {
       const folderItem = itemPath(journal, folderId);
       await privateItem(folderItem, spouses.map(person => [person.principalId, getRole("Contribute")]));
 
-      for (const person of spouses) {
-        for (const source of sourceLists) await grant(source, person.principalId, getRole("Contribute"));
-        await grant(list("Monthly Content"), person.principalId, getRole("Read"));
-      }
+      await coupleAccess(spouses.map(person => person.principalId), rosterPath);
       if (!reserved.active) await sp.merge(rosterPath, {
         Title: data.name, Spouse1Name: spouses[0].name, Spouse2Name: spouses[1].name,
         Spouse1Email: spouses[0].email, Spouse2Email: spouses[1].email, JournalItemId: String(folderId),

@@ -45,7 +45,7 @@ function ministrySite({ siteMembersCanUseLists = false, start = "2027-01-01T13:0
     clientId: "public-client", tenantId: "tenant", appHosts: ["example.test"], appPath: "/rci-marriage/", redirectUri: "https://example.test/rci-marriage/",
     siteHost: site.host, sitePath: site.sitePath, leaderIds: [leader.oid],
     lists: { couples: "Couples", answers: "Prompt Answers", reveals: "Couple Journal", checkins: "Sunday Check-ins", pilotIntake: "Pilot Intake",
-      participation: "Participation", mentorRequests: "Mentor Requests", onboarding: "Couple Onboarding", content: "Monthly Content", rsvps: "RSVPs", messages: "Branch Messages" }
+      participation: "Participation", mentorRequests: "Mentor Requests", onboarding: "Couple Onboarding", content: "Monthly Content", rsvps: "RSVPs", messages: "Branch Messages", directory: "Couple Directory" }
   };
   const env = {
     IDENTITY_ENDPOINT: "https://identity.local/token", IDENTITY_HEADER: "x", RCI_SITE_ID: "site",

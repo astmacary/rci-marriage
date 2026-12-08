@@ -10,7 +10,7 @@
         ${mentors.length ? "" : `<p class="sub" style="font-size:13px">Mark a couple as a mentor couple first.</p>`}`}</section>`;
   }
   function coupleView() {
-    const c = (state.rows.couples || []).map(item => D.read("couples", item)).find(x => x.itemId === state.coupleId);
+    const c = allCouples().find(x => x.itemId === String(state.coupleId));
     const from = state.coupleFrom || "branch";
     const back = `<button type="button" class="linkbtn" data-view="${from}" style="min-height:32px">‹ Back to ${from === "leaders" ? "Leader dashboard" : from === "mentor" ? "Mentor dashboard" : "Branch"}</button>`;
     if (!c) return back + card("Couple", empty("This couple isn’t available."));
@@ -22,7 +22,11 @@
         </div>
         ${(() => { const full = allCouples().find(x => x.itemId === c.itemId); const viewerMentor = full && mentorOf(full)?.itemId === myCouple()?.itemId;
           const icons = (isLeader() || viewerMentor) && (c.contact || c.gathering) ? `<div class="pref-icons">${c.contact ? `<span title="Preferred contact method">${c.contact === "Call" ? "📞" : c.contact === "Email" ? "✉️" : "💬"} ${esc(c.contact)}</span>` : ""}${c.gathering ? `<span title="Preferred gathering method">${c.gathering === "Virtual" ? "💻" : "🤝"} ${esc(c.gathering)}</span>` : ""}</div>` : "";
-          return (isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? " · " + esc(c.branch) : ""}</p>` : "") + icons; })()}
+          // Phones and emails only for leaders and this couple's mentor couple (who can read their roster row).
+          const contact = isLeader() || viewerMentor ? contactOf(c.itemId) : null;
+          const people = contact ? [[contact.spouse1Name, contact.email1, contact.phone1], [contact.spouse2Name, contact.email2, contact.phone2]].filter(([, email, phone]) => email || phone) : [];
+          const details = people.length ? `<div class="contact-list" style="display:grid;gap:6px">${people.map(([name, email, phone]) => `<p class="sub" style="margin:0;text-align:center"><b>${esc(String(name || "").split(/\s+/)[0])}</b>${email ? ` · <a href="mailto:${esc(email)}">${esc(email)}</a>` : ""}${phone ? ` · <a href="tel:${esc(phone.replace(/[^\d+]/g, ""))}">${esc(phone)}</a>` : ""}</p>`).join("")}</div>` : "";
+          return (isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? " · " + esc(c.branch) : ""}</p>` : "") + icons + details; })()}
         <p class="sub" style="text-align:center;margin:0">${c.anniversary ? `💍 Anniversary: ${esc(longDate(c.anniversary).replace(/, \d{4}$/, ""))}` : "Anniversary not added yet"}</p>
       </section>` + leaderControls(allCouples().find(x => x.itemId === c.itemId) || c);
   }

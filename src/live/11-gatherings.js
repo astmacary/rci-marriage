@@ -41,7 +41,7 @@
   function gather() {
     if (state.errors.content || state.errors.pilotIntake) return card("Gather", empty(state.errors.content || state.errors.pilotIntake));
     const list = gatherings(), t = day();
-    const people = (state.rows.couples || []).map(item => D.read("couples", item)).filter(c => c.kind === "couple" && c.active !== false);
+    const people = allCouples();
     const first = n => String(n || "").trim().split(/\s+/)[0];
     const yearly = ymd => people.flatMap(c => [
       D.sameYearlyDay(c.birthday1, ymd) ? { kind: "birthday", text: `${first(c.spouse1Name) || "Spouse"}’s birthday` } : null,
