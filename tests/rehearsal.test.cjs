@@ -199,9 +199,11 @@ test("repair mode gives couples onboarded before this change the access they now
   const app = await openApp(w.site, w.people.beth, w.config);
   await app.open("profile"); await app.tap("profile-edit");
   assert.notEqual(await app.submit("profile", { phone: "555-0199", birthday: "", anniversary: "", contact: "", gathering: "" }), "Saving to SharePoint…");
+  hart.unique = false; // Legacy roster rows can still inherit list permissions.
   w.env.RCI_ONBOARDING_ENABLED = "repair";
   const logs = await runJob(w, path.join(R, "scripts", "couple-onboarding.cjs"));
   assert.match(logs.join(" "), /Re-applied couple access for 2 couples/);
+  assert.equal(hart.unique, true);
   await app.open("profile"); await app.tap("profile-edit");
   assert.equal(await app.submit("profile", { phone: "555-0199", birthday: "", anniversary: "", contact: "", gathering: "" }), "Saving to SharePoint…");
   assert.equal(hart.fields.Spouse2Phone, "555-0199");
