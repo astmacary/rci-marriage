@@ -94,6 +94,7 @@ async function accountName(objectId, accessToken) {
   const url = new URL("/v1.0/users/" + encodeURIComponent(objectId), graphOrigin);
   url.searchParams.set("$select", "id,userPrincipalName");
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000), headers: { Authorization: "Bearer " + accessToken } });
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error("Directory lookup failed (" + response.status + ")");
   const upn = lower((await response.json()).userPrincipalName);
   if (!upn) throw new Error("Directory lookup failed");
@@ -187,15 +188,17 @@ async function run(log = console.log) {
     await restrict(messages, true);
   }
   if (RCI_ONBOARDING_ENABLED === "repair") {
-    let repaired = 0;
+    let repaired = 0, skipped = 0;
     for (const row of await sp.all(couples + "/items?$select=Id,AppData&$top=200")) {
       const app = parse(row.AppData);
       if (app.kind !== "couple" || app.active === false || !Array.isArray(app.members)) continue;
       const principals = [];
       for (const member of app.members) {
         const upn = await accountName(member.objectId, graphToken);
+        if (!upn) break;
         principals.push(number((await sp.call("web/ensureuser", { logonName: "i:0#.f|membership|" + upn })).Id));
       }
+      if (principals.length !== app.members.length) { skipped++; continue; }
       const rosterPath = itemPath(couples, row.Id);
       await privateItem(rosterPath, [
         ...[...leaders].filter(id => !principals.includes(id)).map(id => [id, getRole("Read")]),
@@ -205,6 +208,7 @@ async function run(log = console.log) {
       repaired++;
     }
     log("Re-applied couple access for " + repaired + " couples.");
+    if (skipped) log("Skipped " + skipped + " couples with accounts missing from the Microsoft directory.");
     return;
   }
   if (RCI_ONBOARDING_ENABLED === "probe") {
