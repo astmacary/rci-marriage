@@ -209,9 +209,9 @@
         : state.view === "journal" ? ["couples", "content", "pilotIntake"]
         : state.view === "orchard" ? ["couples", "content", "pilotIntake"]
         : state.view === "branch" ? ["couples", "messages"]
-        : state.view === "couple" ? ["couples"]
+        : ["couple", "profile"].includes(state.view) ? ["couples"]
         : state.view === "grow" ? ["content", "couples", "pilotIntake"]
-        : ["gather", "sealed"].includes(state.view) ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
+        : state.view === "gather" ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
       const tasks = needed.map(load);
       if (state.view === "leaders" && state.lists.onboarding) tasks.push(load("onboarding"));
       await Promise.all(tasks);
@@ -376,7 +376,7 @@
   const label = (text, extra = "") => `<span class="label" style="color:var(--fig)${extra}">${text}</span>`;
   const panel = (lbl, body, extra = "") => `<section class="card"${extra}>${lbl ? label(lbl) : ""}${body}</section>`;
   const tile = (view, lbl, big, small) => `<button type="button" class="card" data-view="${view}" style="gap:4px;text-align:left;cursor:pointer;font:inherit;color:var(--ink)"><span style="font-size:12px;font-weight:700;color:var(--fig)">${lbl}</span><span style="font-size:16px;font-weight:700">${big}</span><span class="sub" style="font-size:13px">${small}</span></button>`;
-  const TAB_OF = { calendar: "today", today: "today", checkin: "us", journal: "us", orchard: "us", grow: "us", profile: "profile", mentor: "profile", branch: "branch", gather: "gather" };
+  const TAB_OF = { today: "today", checkin: "us", journal: "us", orchard: "us", grow: "us", profile: "profile", mentor: "profile", branch: "branch", gather: "gather" };
   const TAB_ICON = {
     today: '<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="13" r="5"/><circle cx="15" cy="13" r="5"/></svg>',
     us: '<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg>',
@@ -399,7 +399,6 @@
     const H = (eyebrow, title, top = "") => top ? `<header class="head">${top}<h1 style="margin-top:6px">${title}</h1>${eyebrow ? `<div class="eyebrow" style="font-weight:400">${eyebrow}</div>` : ""}</header>` : `<header class="head">${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}<h1>${title}</h1></header>`;
     if (!state.account) return T("Welcome");
     if (v === "today") { const n = firstName(); const hr = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date())); return T(`Good ${hr < 12 ? "morning" : hr < 17 ? "afternoon" : "evening"}${n ? ", " + n : ""}`, `${fmt({ weekday: "long", month: "long", day: "numeric" })} · Week ${weekIndex() + 1} of 4`); }
-    if (v === "calendar") { const p = Object.values(monthPrompts()), c = p.filter(x => x.type === "Check-in").length; return H(`${esc(f[2])} · ${p.length - c} prompts · ${c} check-ins`, `${esc(f[0])} · ${esc(f[1])}`); }
     if (v === "checkin") return T("Sunday Check In", `Your responses will be shared with ${spouseFirst() ? esc(spouseFirst()) : "your spouse"}.`, usSeg("checkin"));
     if (v === "orchard") return T("Our Orchard", "Fills in automatically month by month.", usSeg("orchard"));
     if (v === "journal") return T("Our Journal", `Only visible to you and ${spouseFirst() ? esc(spouseFirst()) : "your spouse"}.`, usSeg("journal"));
@@ -435,42 +434,6 @@
     if (state.errors.answers) promptCard = panel("Reveal Together", empty(state.errors.answers));
     return hero + promptCard + challengeCard + `<div class="grid2">${tile("checkin", "Sunday check-in", "This week", "2 minutes")}${tile("gather", "Gatherings", "Retreat &amp; Harvest", "RSVP")}</div>`
       + `<button type="button" class="card" data-view="journal" style="flex-direction:row;justify-content:space-between;align-items:center;cursor:pointer;font:inherit;color:var(--ink);text-align:left"><span><span class="label" style="color:var(--muted)">Earlier reveals</span><br><span style="font-weight:600">Our journal</span></span><span aria-hidden="true" style="color:var(--fig)">›</span></button>`;
-  }
-  // Month calendar of published prompts, the same as the demo's January preview.
-  const CAL_TYPES = { Reflect:["#DCE6F2","#1F4A70"], Faith:["#E3ECE2","#1F4A2E"], Fun:["#FDF1D8","#6B4800"],
-    Appreciate:["#F4ECDF","#7A5526"], Plan:["#E4E1EE","#3D3366"], "Check-in":["#C4955F","#0A2440"] };
-  const calPill = t => CAL_TYPES[t] ? `<span class="pill" style="background:${CAL_TYPES[t][0]};color:${CAL_TYPES[t][1]}">${esc(t)}</span>` : "";
-  function monthPrompts() {
-    const { y, m } = parts(), prefix = `${y}-${String(m).padStart(2, "0")}-`;
-    const byDay = {};
-    for (const item of state.rows.content || []) {
-      const data = D.read("content", item);
-      if (data.kind === "prompt" && String(data.date || "").startsWith(prefix)) byDay[Number(data.date.slice(8, 10))] = data;
-    }
-    return byDay;
-  }
-  function calendar() {
-    if (state.errors.content) return panel("Prompts", empty(state.errors.content));
-    const { y, m, d: todayD } = parts(), byDay = monthPrompts();
-    const days = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
-    const sel = state.calDay && state.calDay <= days ? state.calDay : todayD;
-    const p = byDay[sel];
-    const cells = Array.from({ length: days }, (_, i) => {
-      const n = i + 1, t = byDay[n]?.type, c = CAL_TYPES[t] || ["var(--soft)", "var(--muted)"];
-      return `<button type="button" data-cal="${n}" aria-pressed="${n === sel}" aria-label="${esc(FRUIT[m - 1][0])} ${n}${t ? ", " + esc(t) : ", no prompt"}" style="background:${c[0]};color:${c[1]}">${n}</button>`;
-    }).join("");
-    const dow = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" }).format(new Date(Date.UTC(y, m - 1, sel)));
-    const wk = sel <= 7 ? "Week 1 · Plant" : sel <= 14 ? "Week 2 · Water" : sel <= 21 ? "Week 3 · Grow" : "Week 4 · Harvest";
-    let note = "";
-    if (p) {
-      if (/union goal/i.test(p.text)) note = "Saved to Our Orchard as one of your Union Goals.";
-      if (p.type === "Check-in") note = "No prompt on Sundays. Do the check-in instead.";
-    }
-    return `<div class="chips">${Object.keys(CAL_TYPES).map(calPill).join("")}</div>
-      <section class="card" style="padding:12px"><div class="cal">${["S","M","T","W","T","F","S"].map(x => `<div class="dow">${x}</div>`).join("")}${"<div></div>".repeat(lead)}${cells}</div></section>
-      <section class="card"><div class="row"><span class="label" style="color:var(--muted);letter-spacing:.06em">${dow}, ${esc(FRUIT[m - 1][0].slice(0, 3))} ${sel} · ${wk}</span>${p ? calPill(p.type) : ""}</div>
-        <div style="font-size:16px;font-weight:600;line-height:1.4">${p ? esc(p.text) : "No prompt published for this day."}</div>
-        ${note ? `<div style="font-size:13px;line-height:1.4;color:var(--fig);font-weight:600">${note}</div>` : ""}</section>`;
   }
   function grow() {
     if (state.errors.content) return panel("Grow", empty(state.errors.content));
@@ -533,17 +496,13 @@
     const couple = profile();
     const issue = state.errors.couples;
     if (issue) return panel("Your Branch", empty(issue));
-    const initials = c => [c.spouse1Name, c.spouse2Name].map(n => String(n || "?").trim()[0] || "?").join("&");
-    const names = c => [c.spouse1Name, c.spouse2Name].map(n => String(n || "").split(/\s+/)[0]).filter(Boolean).join(" & ") || "Couple";
     const mine = couple?.coupleKey;
     const branchNames = [...new Set(allCouples().map(c => c.branch).filter(Boolean))].sort();
     const viewing = isLeader() ? (state.branchView ?? "all") : (couple?.branch || "");
-    const mates = viewing ? (state.rows.couples || []).map(item => D.read("couples", item)).filter(c => c.kind === "couple" && c.active !== false && (viewing === "all" || c.branch === viewing))
-      .sort((a, b) => (b.coupleKey === mine) - (a.coupleKey === mine)) : [];
-    const all = (state.rows.couples || []).map(item => D.read("couples", item)).filter(c => c.kind === "couple" && c.active !== false)
-      .sort((a, b) => (b.coupleKey === mine) - (a.coupleKey === mine) || names(a).localeCompare(names(b)));
-    const mentorIds = new Set(allCouples().filter(isMentor).map(m => m.itemId));
-    const circle = c => `<button type="button" class="av-btn${c.coupleKey === mine ? " me" : ""}${mentorIds.has(c.itemId) ? " mentor" : ""}" data-couple="${esc(c.itemId)}">${mentorIds.has(c.itemId) ? STAR : ""}<span><img alt="" data-photo="${esc(c.couplePhoto || "")}" hidden><b>${esc(initials(c))}</b></span>${c.coupleKey === mine ? "You" : esc(names(c))}</button>`;
+    const youFirst = (a, b) => (b.coupleKey === mine) - (a.coupleKey === mine);
+    const all = allCouples().sort((a, b) => youFirst(a, b) || pairNameOf(a).localeCompare(pairNameOf(b)));
+    const mates = viewing ? all.filter(c => viewing === "all" || c.branch === viewing) : [];
+    const circle = c => circleOf(c, mine);
     const ministry = panel(`The ministry · ${all.length} couple${all.length === 1 ? "" : "s"}`, all.length ? `<div class="avatars big">${all.map(circle).join("")}</div>` : empty("Couples will appear here as they join."));
     const picker = isLeader() ? `<label for="branch-view" class="sub">Viewing</label><select id="branch-view"><option value="all"${viewing === "all" ? " selected" : ""}>All Branches</option>${branchNames.map(b => `<option value="${esc(b)}"${viewing === b ? " selected" : ""}>${esc(b)}</option>`).join("")}</select>` : "";
     const yours = panel(isLeader() ? "Branches" : "Your Branch", `${picker}<div style="font-size:16px;font-weight:700">${esc(viewing === "all" ? "All Branches" : viewing ? viewing + " Branch" : "Branch not assigned yet")}</div>
@@ -775,7 +734,6 @@
     return want.length ? list.find(m => m.itemId !== c.itemId && emailsOf(m).some(e => want.includes(e))) || null : null; };
   const menteesOf = (m, list = allCouples()) => list.filter(c => c.itemId !== m.itemId && mentorOf(c, list)?.itemId === m.itemId);
   const pairNameOf = c => [c?.spouse1Name, c?.spouse2Name].map(n => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(" & ") || c?.title || "Couple";
-  const STAR = "";
   // A person's photo: their SharePoint photo, else their Microsoft photo when it's the signed-in person.
   const personChain = (raw, email) => { const e = String(email || "").toLowerCase(); return [raw, !e ? "" : e === String(state.account?.username || "").toLowerCase() ? "me" : "user:" + e].filter(Boolean).join("|"); };
   // Gives (or removes) a mentor couple's read access to the lists behind their dashboard numbers.
@@ -809,10 +767,6 @@
         else await sp(`${content}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" }).catch(() => null);
       }
     }
-  }
-  async function patchCouple(c, fields) {
-    await graph(`${base("couples")}/items/${encodeURIComponent(c.itemId)}/fields`, { method: "PATCH", body: JSON.stringify(fields) });
-    await load("couples");
   }
   function leaderControls(c) {
     if (!state.leaderMode || !isLeader()) return "";
@@ -891,8 +845,9 @@
       return blob;
     } finally { URL.revokeObjectURL(src); }
   }
-  async function updateCouple(fields) {
-    const c = profile(); if (!c?.itemId) throw new Error("No couple profile");
+  // Saves columns on a couple's row (the signed-in couple unless another is given).
+  async function updateCouple(fields, c = profile()) {
+    if (!c?.itemId) throw new Error("No couple profile");
     await graph(`${base("couples")}/items/${encodeURIComponent(c.itemId)}/fields`, { method: "PATCH", body: JSON.stringify(fields) });
     await load("couples");
   }
@@ -987,7 +942,10 @@
   const myBranchCouples = () => { const me = myCouple(); if (!me) return [];
     const ids = new Set(menteesOf(me).map(c => c.itemId));
     return allCouples().filter(c => c.itemId !== me.itemId && (ids.has(c.itemId) || (me.branch && c.branch === me.branch && !isMentor(c)))); };
-  const circleOf = c => `<button type="button" class="av-btn${isMentor(c) ? " mentor" : ""}" data-couple="${esc(c.itemId)}">${isMentor(c) ? STAR : ""}<span><img alt="" data-photo="${esc(c.couplePhoto || "")}" hidden><b>${esc([c.spouse1Name, c.spouse2Name].map(n => String(n || "?").trim()[0] || "?").join("&"))}</b></span>${esc(pairNameOf(c))}</button>`;
+  const coupleInitials = c => [c.spouse1Name, c.spouse2Name].map(n => String(n || "?").trim()[0] || "?").join("&");
+  // A couple's round avatar button; pass the signed-in couple's key to mark them as "You".
+  const circleOf = (c, mineKey) => { const me = mineKey && c.coupleKey === mineKey;
+    return `<button type="button" class="av-btn${me ? " me" : ""}${isMentor(c) ? " mentor" : ""}" data-couple="${esc(c.itemId)}"><span><img alt="" data-photo="${esc(c.couplePhoto || "")}" hidden><b>${esc(coupleInitials(c))}</b></span>${me ? "You" : esc(pairNameOf(c))}</button>`; };
   function dashboard(scope) {
     const mentorView = scope === "mentor";
     if (state.errors.couples) return card("Dashboard", empty(state.errors.couples));
@@ -1054,17 +1012,17 @@
       return `<span class="pill cs-${live ? "live" : has ? "ready" : "none"}">${live ? "Live" : has ? "Ready" : "Not started"}</span>`;
     };
     const schedule = `<section class="card dash"><div class="row" style="flex-wrap:wrap"><h2>Content schedule</h2><span style="display:flex;gap:6px;flex-wrap:wrap"><span class="pill cs-live">Live</span><span class="pill cs-ready">Ready</span><span class="pill cs-none">Not started</span></span></div>
-      <div class="scroll"><table><thead><tr><th>Month</th><th>Fruit</th>${cols.map(c => `<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${[[11, 2026], [12, 2026]].map(([m, y]) => { const f = FRUIT[m - 1], ym = `${y}-${m}`;
+      <div class="scroll"><table><thead><tr><th>Month</th><th>Fruit</th>${cols.map(c => `<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${(day() < "2027-01-01" ? [[11, 2026], [12, 2026]] : []).map(([m, y]) => { const f = FRUIT[m - 1], ym = `${y}-${m}`;
           return `<tr${day().startsWith(ym) ? ' class="cur"' : ""}><td><b>${f[0].slice(0, 3)} ${y}</b></td><td>${esc(monthFocus(ym)?.focus || f[1])}</td>${cols.map(c => `<td>${cell(m, c[0], y)}</td>`).join("")}</tr>`; }).join("")}${FRUIT.map((f, i) =>
         `<tr${day().startsWith("2027-") && i + 1 === curM ? ' class="cur"' : ""}><td><b>${f[0].slice(0, 3)} 2027</b></td><td>${esc(monthFocus(`2027-${String(i + 1).padStart(2, "0")}`)?.focus || f[1])}</td>${cols.map(c => `<td>${cell(i + 1, c[0])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <p class="sub" style="font-size:13px">${state.videoIssue ? "Leader video folder: " + esc(state.videoIssue) : "Upload each month’s MP4 to the ministry’s leader video Dropbox folder, copy that video’s share link, then tap Add video for the month and paste it."}</p></section>`;
-    if (mentorView) return `<section class="card dash"><h2>Your Branch couples</h2>${roster.length ? `<div class="avatars big">${roster.map(circleOf).join("")}</div>` : empty("Couples assigned to you will appear here.")}</section>
+    if (mentorView) return `<section class="card dash"><h2>Your Branch couples</h2>${roster.length ? `<div class="avatars big">${roster.map(c => circleOf(c)).join("")}</div>` : empty("Couples assigned to you will appear here.")}</section>
       ${state.errors.participation ? card("Participation", empty(state.errors.participation)) : ""}${tiles}
       <div class="cols"><div class="main">${perCouple}</div><div class="side">${mentor}${signups}</div></div>`;
     const mentors = everyone.filter(isMentor), unassigned = everyone.filter(c => !isMentor(c) && !mentorOf(c, everyone));
     const mentorCard = `<section class="card dash"><h2>Mentor couples · ${mentors.length}</h2>${mentors.map(m => `<div class="req"><div><b>${esc(pairNameOf(m))}</b><span class="sub">${esc(m.branch || "No Branch")} · ${menteesOf(m, everyone).length} couple${menteesOf(m, everyone).length === 1 ? "" : "s"}</span></div><button type="button" class="btn ghost small-btn" data-couple="${esc(m.itemId)}">Open</button></div>`).join("") || empty("No mentor couples yet. Open a couple below and tap “Mark as mentor couple.”")}</section>`;
-    const unassignedCard = `<section class="card dash"><h2>Not assigned to a mentor · ${unassigned.length}</h2>${unassigned.length ? `<div class="avatars big">${unassigned.map(circleOf).join("")}</div><p class="sub" style="font-size:13px">Tap a couple to assign them to a mentor couple.</p>` : empty("Every couple has a mentor couple.")}</section>`;
-    const allCard = `<section class="card dash"><h2>All couples · ${everyone.length}</h2><div class="avatars big">${everyone.map(circleOf).join("")}</div><p class="sub" style="font-size:13px">Tap a couple to mark them as a mentor couple or change their mentor.</p></section>`;
+    const unassignedCard = `<section class="card dash"><h2>Not assigned to a mentor · ${unassigned.length}</h2>${unassigned.length ? `<div class="avatars big">${unassigned.map(c => circleOf(c)).join("")}</div><p class="sub" style="font-size:13px">Tap a couple to assign them to a mentor couple.</p>` : empty("Every couple has a mentor couple.")}</section>`;
+    const allCard = `<section class="card dash"><h2>All couples · ${everyone.length}</h2><div class="avatars big">${everyone.map(c => circleOf(c)).join("")}</div><p class="sub" style="font-size:13px">Tap a couple to mark them as a mentor couple or change their mentor.</p></section>`;
     return `${coupleOnboarding()}${allCard}${unassignedCard}${mentorCard}${state.errors.participation ? card("Participation", empty(state.errors.participation)) : ""}${tiles}
       <div class="cols"><div class="main">${health}</div><div class="side">${mentor}${signups}</div></div>${schedule}`;
   }
@@ -1072,7 +1030,7 @@
     const account = state.account, wide = ["leaders", "mentor"].includes(state.view) && !!account;
     root.className = "app" + (wide ? " wide" : "");
     const bar = document.getElementById("brandbar"); if (bar && bar !== root) bar.className = "brandbar" + (wide ? " wide" : "");
-    const views = { couple: coupleView, profile: profileView, calendar, today, checkin, journal, orchard: pilotJournal, sealed, grow, branch, gather, leaders, mentor: mentorDash };
+    const views = { couple: coupleView, profile: profileView, today, checkin, journal, orchard: pilotJournal, grow, branch, gather, leaders, mentor: mentorDash };
     root.innerHTML = header() + `<main>
       ${!account && state.booting ? "" : !account ? card("Sign in", `<p class="sub">Sign in with your provided email address. A “Sign in with Microsoft” screen is to be expected.</p>${C.clientId ? button("signin", "Sign in with Microsoft") : empty("Live sign-in is being configured.")}${state.message ? `<p role="status">${esc(state.message)}</p>` : ""}`) :
         `${state.message ? `<div class="banner" role="status">${esc(state.message)}</div>` : ""}${state.site && !state.loading && state.view === "today" ? notifications() : ""}${state.loading ? "" : !state.site ? empty("The connection is not ready. Pull down to refresh.") : (views[state.view] || today)()}`}
@@ -1112,8 +1070,6 @@
       const to = gnav.dataset.gcal === "today" ? t.slice(0, 7) : new Date(Date.UTC(y, m - 1 + (gnav.dataset.gcal === "next" ? 1 : -1), 1)).toISOString().slice(0, 7);
       state.gcal = { month: to, sel: gnav.dataset.gcal === "today" ? t : to + "-01" }; render(); return;
     }
-    const calDay = event.target.closest("[data-cal]");
-    if (calDay) { state.calDay = Number(calDay.dataset.cal); render(); return; }
     const view = event.target.closest("[data-view]");
     if (view && !state.loading) { if (view.dataset.view === "gather") state.gcal = null; state.view = view.dataset.view; state.message = ""; window.scrollTo?.(0, 0); await loadView(); window.scrollTo?.(0, 0); return; }
     const target = event.target.closest("[data-live]"); if (!target) return;
@@ -1129,8 +1085,6 @@
     }
     try {
       if (target.dataset.live === "signin") await auth.loginRedirect({ scopes, redirectUri: C.redirectUri });
-      if (target.dataset.live === "refresh" && !state.loading) await loadView();
-      if (target.dataset.live === "push-check") await checkPush();
       if (target.dataset.live === "push-on") await changePush(true);
       if (target.dataset.live === "couple-onboard-open" && state.view === "leaders" && state.lists.onboarding && !state.errors.onboarding) {
         state.addCouple = true; render(); document.getElementById("new-couple-name")?.focus();
@@ -1161,7 +1115,7 @@
         const c = allCouples().find(x => x.itemId === target.dataset.id); if (!c) return;
         target.disabled = true;
         const on = !isMentor(c);
-        await patchCouple(c, { AppData: JSON.stringify({ ...c.app, isMentor: on }) });
+        await updateCouple({ AppData: JSON.stringify({ ...c.app, isMentor: on }) }, c);
         try { await mentorAccess(c, on); state.message = on ? "Marked as a mentor couple. They can now see their Branch numbers." : "Mentor couple removed, and their dashboard access was taken away."; }
         catch (error) { state.message = (on ? "Marked as a mentor couple, but their list access couldn’t be set: " : "Removed, but their list access couldn’t be changed: ") + (error.message || notice(error)); }
         render();
@@ -1178,7 +1132,7 @@
         const m = allCouples().find(x => x.itemId === sel?.value);
         if (!c) return;
         target.disabled = true;
-        await patchCouple(c, m ? { MentorCouple: emailsOf(m).join(";"), ...(m.branch ? { Branch: m.branch } : {}) } : { MentorCouple: null });
+        await updateCouple(m ? { MentorCouple: emailsOf(m).join(";"), ...(m.branch ? { Branch: m.branch } : {}) } : { MentorCouple: null }, c);
         state.message = m ? `Assigned to ${pairNameOf(m)}.` : "Mentor assignment removed."; render();
       }
       if (target.dataset.live === "react") {
@@ -1190,6 +1144,7 @@
         await load("messages"); render();
       }
       if (target.dataset.live === "delete-message") {
+        if (!confirm("Delete this message? This can’t be undone.")) return;
         target.disabled = true;
         await graph(`${base("messages")}/items/${encodeURIComponent(target.dataset.id)}`, { method: "DELETE" });
         await load("messages"); render();
@@ -1205,7 +1160,6 @@
         await graph(`${base("mentorRequests")}/items`, { method: "POST", body: JSON.stringify({ fields: { Title: "Mentor request", CoupleKey: String(c.coupleKey || ""), Branch: String(c.branch || ""), Status: "New" } }) });
         state.mentorSent = true; render();
       }
-      if (target.dataset.live === "push-off") await changePush(false);
       if (target.dataset.live === "signout") {
         if (push.busy) return;
         try { await changePush(false); } catch { /* Signing out still goes ahead if this device can't be unsubscribed. */ }
@@ -1215,18 +1169,13 @@
       }
     } catch (error) { state.message = notice(error); render(); }
   });
-  document.addEventListener("change", event => {
-    if (event.target.id === "grow-month") {
-      state.growMonth = event.target.value;
-      render();
+  document.addEventListener("change", async event => {
+    if (event.target.id === "branch-view" && isLeader()) { state.branchView = event.target.value; render(); return; }
+    if (event.target.id === "leader-week") {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) { state.week = D.weekStart(event.target.value); render(); }
       return;
     }
-    if (event.target.id === "branch-view" && isLeader()) { state.branchView = event.target.value; render(); return; }
-    if (event.target.id !== "leader-week" || !/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
-    state.week = D.weekStart(event.target.value);
-    render();
-  });
-  document.addEventListener("change", async event => {
+    // Photo uploads from the profile page.
     const input = event.target;
     if (!["pf-photo", "pf-couple"].includes(input.id) || !input.files?.[0]) return;
     state.message = "Uploading photo…"; render();
