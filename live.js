@@ -6,7 +6,7 @@
   const state = { shared: [], account: null, site: null, lists: {}, rows: {}, errors: {}, loading: false, message: "", view: (() => { try { const v = JSON.parse(localStorage.getItem("rci-marriage-view") || "{}"); return typeof v.view === "string" && v.view ? v.view : "today"; } catch { return "today"; } })(), coupleId: (() => { try { return JSON.parse(localStorage.getItem("rci-marriage-view") || "{}").coupleId || null; } catch { return null; } })(), week: D.weekStart(D.ministryDay()) };
   let auth, controller = new AbortController();
   const root = document.getElementById("app");
-  const pushApi = "https://rci-push-astmacary-16343.azurewebsites.net/api/push/";
+  const pushApi = D.pushApi, SEASON = D.season;
   const pushApp = "rci-marriage";
   const push = { key: null, enabled: false, busy: false, message: "" };
   const pushSupported = () => window.isSecureContext && "Notification" in window && "PushManager" in window && "serviceWorker" in navigator;
@@ -178,6 +178,8 @@
         status.textContent = "The video couldn’t play. Try opening it again."; button.disabled = false; button.style.display = "";
       }, { once: true });
       button.style.display = "none";
+      if (!card.dataset.bound) card.dataset.bound = "true";
+      else { await video.play().catch(() => { status.textContent = "Press play to watch."; }); return; }
       video.addEventListener("ended", async () => {
         if (videoWatched(month, item)) return;
         if (!watchedEnough(video)) { status.textContent = "Watch the full video to mark it done."; return; }
@@ -339,14 +341,11 @@
     D.validate(data);
     const prior = own(key).find(item => item.fields.Title === logicalKey);
     const fields = { Title: logicalKey, ...(key === "pilotIntake" ? { AppData: JSON.stringify(data) } : D.columns(data, profile()?.coupleKey)) };
-    if (prior) await graph(`${base(key)}/items/${prior.id}/fields`, { method: "PATCH", headers: { "If-Match": prior.eTag || "" }, body: JSON.stringify(fields) });
+    if (prior) await graph(`${base(key)}/items/${prior.id}/fields`, { method: "PATCH", headers: { "If-Match": prior.eTag || "*" }, body: JSON.stringify(fields) });
     else await graph(`${base(key)}/items`, { method: "POST", body: JSON.stringify({ fields }) });
     await load(key);
   }
-  const FRUIT = [["January","The Vine","John 15:5"],["February","Love","1 Corinthians 13:4–7"],["March","Joy","Philippians 4:4"],["April","Peace","Colossians 3:15"],
-    ["May","Patience","Ephesians 4:2"],["June","Kindness","Ephesians 4:32"],["July","Goodness","Galatians 6:10"],["August","Faithfulness","Proverbs 3:3"],
-    ["September","Gentleness","Proverbs 15:1"],["October","Self-control","Proverbs 25:28"],["November","Gratitude","1 Thessalonians 5:18"],["December","Harvest","John 15:8"]];
-  const FRUIT_COLOR = ["#2F5D3F","#B23A48","#D99A1E","#3E7CB1","#C4955F","#C77D3A","#5B7F3A","#6B4F9E","#4F8A8B","#8A5A44","#B8860B","#C4955F"];
+  const FRUIT = D.fruit, FRUIT_COLOR = D.fruit.map(f => f[3]);
   const STEPS = ["Plant","Water","Grow","Harvest"];
   const parts = () => { const [y,m,d] = day().split("-").map(Number); return { y, m, d, date: new Date(Date.UTC(y, m - 1, d)) }; };
   const monthFocus = month => (state.rows.content || []).map(D.parse)
@@ -371,7 +370,9 @@
     return planned ? [fallback[0], planned.focus, planned.verse] : fallback;
   }
   const fmt = (opts) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...opts }).format(parts().date);
-  const weekIndex = () => Math.min(3, Math.floor((parts().d - 1) / 7));
+  // The month's Sundays; Week 1 opens on the 1st Sunday, Week 2 on the 2nd, and so on (Home and Grow agree).
+  const monthSundays = () => { const { y, m } = parts(), out = []; for (let d = 1; d <= 31; d++) { const dt = new Date(Date.UTC(y, m - 1, d)); if (dt.getUTCMonth() !== m - 1) break; if (dt.getUTCDay() === 0) out.push(dt.toISOString().slice(0, 10)); } return out; };
+  const weekIndex = () => Math.max(0, Math.min(3, monthSundays().filter(s => s <= day()).length - 1));
   const firstName = () => esc(String(myName() || "").replace(/^pastor\s+/i, "").split(/[\s,]+/).filter(Boolean)[0] || "");
   const label = (text, extra = "") => `<span class="label" style="color:var(--fig)${extra}">${text}</span>`;
   const panel = (lbl, body, extra = "") => `<section class="card"${extra}>${lbl ? label(lbl) : ""}${body}</section>`;
@@ -475,7 +476,7 @@
     const week0 = items.filter(x => weekOf[x.data.kind] === 0).map(card1).join("");
     const week1Items = items.filter(x => weekOf[x.data.kind] === 1).map(card1).join("");
     // Weeks open on the month's Sundays: Week 1 on the 1st Sunday, Week 2 on the 2nd, and so on.
-    const sundays = (() => { const { y, m } = parts(), out = []; for (let d = 1; d <= 31; d++) { const dt = new Date(Date.UTC(y, m - 1, d)); if (dt.getUTCMonth() !== m - 1) break; if (dt.getUTCDay() === 0) out.push(dt.toISOString().slice(0, 10)); } return out; })();
+    const sundays = monthSundays();
     const opens = i => sundays[i] || sundays[sundays.length - 1];
     // Week 4 text comes from the Monthly Content "Harvest Discussion" column (matched by name, since SharePoint may encode it).
     const harvestKey = Object.keys(mf || {}).find(k => /harvest/i.test(k) && /discussion/i.test(k)) || Object.keys(mf || {}).find(k => /harvest/i.test(k) && typeof mf[k] === "string");
@@ -485,7 +486,7 @@
     const gate = (i, html) => !html ? "" : (i === 3 && week4EditingPreview) || day() >= opens(i) ? html
       : panel(`Week ${i + 1} · ${STEPS[i]}`, `<p class="sub" style="margin:0">Opens Sunday, ${esc(longDate(opens(i)).replace(/, \d{4}$/, ""))}.</p>`);
     return focus + gate(0, videoCard + (week0 || (leaderVideo || week1Extra ? "" : panel("Week 1 · Plant", `${tag(0)}<div style="font-size:16px;font-weight:700">This month’s resources are on the way</div>${empty("The leader video, devotional and couple challenge appear here when the ministry publishes them.")}`, now(0)))))
-      + gate(1, week1Items + (mf.InteractiveActivity || selected ? panel("Week 2 · Water", `${tag(1)}<div style="font-size:16px;font-weight:700">Interactive for couples</div>${mf.InteractiveActivity ? `<div style="line-height:1.5">${paras(mf.InteractiveActivity)}</div>` : empty(selected.water)}
+      + gate(1, week1Items + (mf.InteractiveActivity || selected ? panel("Week 2 · Water", `${tag(1)}<div style="font-size:16px;font-weight:700">Interactive for couples</div>${mf.InteractiveActivity ? `<div style="line-height:1.5">${paras(mf.InteractiveActivity)}</div>` : selected?.water ? empty(selected.water) : ""}
           <p class="sub" style="font-style:italic;font-size:13px;margin:0">Choose at least one activity to do together this month.</p>`, now(1)) : ""))
       + gate(2, panel("Week 3 · Grow", `${tag(2)}<div style="font-size:16px;font-weight:700">Share and pray with ${spouseFirst() ? esc(spouseFirst()) : "your spouse"}</div>
           ${mf.MonthlyPrayer ? `<div><span class="label" style="color:var(--fig)">Monthly prayer</span><div style="line-height:1.5;margin-top:6px">${paras(mf.MonthlyPrayer)}</div></div>` : ""}
@@ -571,8 +572,8 @@
     const months = Array.isArray(data.pilotMonths) ? data.pilotMonths : [];
     const curMonth = parts().m;
     const orchard = `<section class="card" style="padding:14px"><div class="orchard">${FRUIT.map((f, index) => {
-      const key = "2027-" + String(index + 1).padStart(2, "0");
-      const st = months.includes(key) ? "done" : parts().y === 2027 && index + 1 === curMonth ? "now" : "later";
+      const key = `${SEASON}-` + String(index + 1).padStart(2, "0");
+      const st = months.includes(key) ? "done" : String(parts().y) === SEASON && index + 1 === curMonth ? "now" : "later";
       const fill = st === "done" ? FRUIT_COLOR[index] : st === "now" ? "rgba(196,149,95,.35)" : "none";
       const stroke = st === "done" ? FRUIT_COLOR[index] : st === "now" ? "#C4955F" : "#9AA3AE";
       return `<div class="orchard-cell${st === "now" ? " now" : ""}" role="img" aria-label="${f[0]}, ${f[1]}, ${st === "done" ? "gathered" : st === "now" ? "in progress" : "not yet"}"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="23" r="12" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-dasharray="${st === "done" ? "0" : "3 3"}"/><path d="M20 11c0-4.5 3.5-7 8-7 0 4.5-3.5 7-8 7z" fill="${st === "later" ? "#9AA3AE" : "#C4955F"}"/></svg><small>${f[0].slice(0,3)}</small><b>${esc(monthFocus(key)?.focus || f[1])}</b></div>`;
@@ -592,13 +593,13 @@
       + card("Sealed notes", notes || empty("Sealed notes appear here after they’re released at the end of each month."));
   }
   function sealed() {
-    const config = (state.rows.content || []).map(D.parse).find(row => row.kind === "sealed-release" && row.season === "2027");
+    const config = (state.rows.content || []).map(D.parse).find(row => row.kind === "sealed-release" && row.season === SEASON);
     if (state.errors.content || state.errors.pilotIntake) return card("Sealed note", empty(state.errors.content || state.errors.pilotIntake));
     const month = day().slice(0, 7);
     const releaseAt = D.monthlyRelease(month);
     const saved = own("pilotIntake").some(item => item.fields?.Title === `sealed:${month}`);
     if (saved) return card("Sealed note", empty("Your note is sealed. It will appear in Our Orchard after it’s released at the end of the month."));
-    if (day() < "2027-01-29") return card("Sealed note", empty("Opens January 29, 2027."));
+    if (day() < D.seasonDates.sealedOpens) return card("Sealed note", empty("Opens " + longDate(D.seasonDates.sealedOpens) + "."));
     if (!config?.publicKey || !Number.isFinite(releaseAt)) return card("Sealed note", empty("The ministry is preparing the release."));
     if (Date.now() >= releaseAt) return card("Sealed note", empty("The submission window has closed."));
     const release = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short", timeZone: "America/New_York" }).format(new Date(releaseAt));
@@ -619,9 +620,9 @@
   }
   const ymdAdd = (ymd, n) => { const [y, m, d] = ymd.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
   function rsvpForm(event) {
-    const details = (state.rows.content || []).map(D.parse).find(row => row.kind === "event" && row.event === event && row.season === "2027");
+    const details = (state.rows.content || []).map(D.parse).find(row => row.kind === "event" && row.event === event && row.season === SEASON);
     if (!details) return empty("RSVPs open closer to the date.");
-    const saved = own("pilotIntake").find(item => item.fields?.Title === "rsvp:2027:" + event);
+    const saved = own("pilotIntake").find(item => item.fields?.Title === `rsvp:${SEASON}:` + event);
     const selection = saved ? D.parse(saved).response : "";
     return `<form data-form="rsvp"><input type="hidden" name="event" value="${event}">
       <fieldset style="border:0;margin:0;padding:0"><legend class="sub" style="padding:0;margin-bottom:6px">Your RSVP${selection ? ` · saved: ${selection === "yes" ? "We’re going" : "Can’t make it"}` : ""}</legend><div class="grid2">${[["yes","We’re going"],["no","Can’t make it"]].map(([value,text]) =>
@@ -686,11 +687,13 @@
         <button type="button" class="iconbtn" data-gcal="prev" aria-label="Previous month">‹</button><button type="button" class="iconbtn" data-gcal="next" aria-label="Next month">›</button></div>
         <div class="grid7">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x => `<div class="dowh">${x}</div>`).join("")}${cells}</div></section>
       <div class="row" style="justify-content:space-between;align-items:center;gap:8px;margin:4px 0 0"><h2 class="label" style="margin:0;color:var(--muted)">${esc(longDate(sel))}</h2>${addForm}</div>${detail}
-      <h2 class="label" style="margin:4px 0 0;color:var(--muted)">2027 Gatherings</h2>
+      <h2 class="label" style="margin:4px 0 0;color:var(--muted)">${SEASON} Gatherings</h2>
       <p class="sub" style="font-size:13px;font-style:italic;margin:0">These are projected dates, pending the church calendar.</p>${upcoming}`;
   }
   // Profile: photos and preferences, saved to the couple's row in the Couples list.
   const photos = new Map();
+  // Forget loaded photos and release their memory.
+  function clearPhotos() { for (const p of photos.values()) p.then(url => url && URL.revokeObjectURL(url)); photos.clear(); }
   function photoUrl(raw) {
     const path = D.assetPath(raw, C.sitePath);
     const userEmail = /^user:[^\s/]+@[^\s/]+$/.test(String(raw)) ? String(raw).slice(5) : "";
@@ -885,10 +888,10 @@
     await loadJournal();
   }
   async function sealNote(text) {
-    const config = (state.rows.content || []).map(D.parse).find(row => row.kind === "sealed-release" && row.season === "2027");
+    const config = (state.rows.content || []).map(D.parse).find(row => row.kind === "sealed-release" && row.season === SEASON);
     const month = day().slice(0, 7);
     const releaseAt = D.monthlyRelease(month);
-    if (!text || text.length > 2000 || !config?.publicKey || day() < "2027-01-29" ||
+    if (!text || text.length > 2000 || !config?.publicKey || day() < D.seasonDates.sealedOpens ||
       !(Date.now() < releaseAt) ||
       own("pilotIntake").some(item => item.fields?.Title === `sealed:${month}`)) throw new Error("Sealing is unavailable");
     const publicKey = await crypto.subtle.importKey("jwk", config.publicKey, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["wrapKey"]);
@@ -897,7 +900,7 @@
     const bytes = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(text));
     const wrapped = await crypto.subtle.wrapKey("raw", key, publicKey, { name: "RSA-OAEP" });
     const encode = value => btoa(String.fromCharCode(...new Uint8Array(value)));
-    await save("pilotIntake", `sealed:${month}`, { version: 1, kind: "sealed-note", season: "2027", month,
+    await save("pilotIntake", `sealed:${month}`, { version: 1, kind: "sealed-note", season: SEASON, month,
       iv: encode(iv), ciphertext: encode(bytes), wrappedKey: encode(wrapped) });
   }
   function coupleOnboarding() {
@@ -957,11 +960,11 @@
     const month = day().slice(0, 7), monthName = FRUIT[Number(month.slice(5)) - 1];
     const week = parts.filter(r => r.week === state.week);
     const did = (rows, c, flag) => rows.some(r => String(r.coupleId) === c.id && (!flag || r[flag]));
-    const tookPart = roster.filter(c => parts.some(r => String(r.coupleId) === c.id && String(r.week || "").slice(0, 7) === month && (r.answered || r.checkedIn))).length;
-    const first = n => String(n || "").trim().split(/\s+/)[0];
-    const pairName = c => [first(c.spouse1Name), first(c.spouse2Name)].filter(Boolean).join(" & ") || c.title || "Couple";
-    const mentorName = c => { const emails = String(c.mentorCouple || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
-      const m = roster.find(x => (x.memberEmails || []).some(e => emails.includes(String(e).toLowerCase()))); return m ? pairName(m) : (emails.length ? "Assigned" : "—"); };
+    // A week (Monday–Sunday) counts toward every month it touches, so a month's first days aren't missed.
+    const touchesMonth = week => /^\d{4}-\d{2}-\d{2}$/.test(String(week || "")) && week.slice(0, 7) <= month && D.weekStart(week) === week && new Date(Date.parse(week + "T00:00:00Z") + 6 * 86400000).toISOString().slice(0, 7) >= month;
+    const tookPart = roster.filter(c => parts.some(r => String(r.coupleId) === c.id && touchesMonth(r.week) && (r.answered || r.checkedIn))).length;
+    // A Branch's mentor couple: the mentor couple in it, or the mentor its couples are assigned to.
+    const branchMentor = cs => { const m = cs.find(isMentor) || cs.map(c => mentorOf(c, everyone)).find(Boolean); return m ? pairNameOf(m) : "—"; };
     const rsvps = (state.rows.rsvps || []).map(D.parse).filter(r => r.kind === "rsvp" && r.response === "yes");
     const going = ev => new Set(rsvps.filter(r => r.event === ev && (!mentorView || ids.has(String(r.coupleId)))).map(r => String(r.coupleId))).size;
     const keys = new Set(roster.map(c => String(c.coupleKey)));
@@ -985,14 +988,14 @@
         const cs = roster.filter(c => (c.branch || "Unassigned") === b), n = cs.length;
         const ci = cs.filter(c => did(week, c, "checkedIn")).length, an = cs.filter(c => did(week, c, "answered")).length;
         const [st, cls] = status(n ? Math.max(ci, an) / n : 0);
-        return `<tr><td><b>${esc(b)}</b></td><td class="hide-sm">${esc(mentorName(cs[0] || {}))}</td><td><span class="meter-row">${bar(ci, n)}${ci} of ${n}</span></td><td>${an} of ${n}</td><td><span class="pill st-${cls}">${st}</span></td></tr>`;
+        return `<tr><td><b>${esc(b)}</b></td><td class="hide-sm">${esc(branchMentor(cs))}</td><td><span class="meter-row">${bar(ci, n)}${ci} of ${n}</span></td><td>${an} of ${n}</td><td><span class="pill st-${cls}">${st}</span></td></tr>`;
       }).join("") || `<tr><td colspan="5">No active couples are listed.</td></tr>`}</tbody></table></div>
       <label for="leader-week" class="sub" style="margin-top:6px">Week containing</label><input id="leader-week" type="date" value="${state.week}" style="max-width:220px"><p class="sub" style="font-size:13px">Week of ${esc(longDate(state.week))} · Monday through Sunday, Eastern time</p></section>`;
     const coupleOf = key => roster.find(c => c.coupleKey === key);
     const mentor = `<section class="card dash"><h2>Mentor requests</h2>${state.errors.mentorRequests ? empty(state.errors.mentorRequests) : requests.slice(0, 8).map(r => {
         const c = coupleOf(r.f.CoupleKey), when = r.at ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" }).format(new Date(r.at)) : "";
         const done = (r.f.Status || "New") === "Contacted";
-        return `<div class="req"><div><b>${esc(c ? pairName(c) : r.f.CoupleKey || "Couple")}</b><span class="sub">${esc(r.f.Branch || c?.branch || "")}${when ? " · asked " + esc(when) : ""}</span></div>
+        return `<div class="req"><div><b>${esc(c ? pairNameOf(c) : r.f.CoupleKey || "Couple")}</b><span class="sub">${esc(r.f.Branch || c?.branch || "")}${when ? " · asked " + esc(when) : ""}</span></div>
           <button type="button" class="btn ${done ? "" : "ghost"} small-btn" data-live="mentor-contacted" data-id="${esc(r.id)}" ${done ? "disabled" : ""}>${done ? "Contacted ✓" : "Mark contacted"}</button></div>`;
       }).join("") || empty("No mentor requests yet.")}</section>`;
     const events = [["harvest", "Harvest Celebration"], ["retreat", "Marriage Retreat"]];
@@ -1000,7 +1003,7 @@
     const content = (state.rows.content || []).map(item => D.read("content", item));
     const cols = [["video", "Leader Video"], ["devotional", "Devotional"]];
     const curM = Number(month.slice(5));
-    const cell = (m, kind, y = 2027) => {
+    const cell = (m, kind, y = Number(SEASON)) => {
       const ym = `${y}-${String(m).padStart(2, "0")}`;
       const water = kind === "challenge" && monthFocus(ym)?.water;
       const uploaded = kind === "video" && state.leaderVideos?.[ym];
@@ -1012,9 +1015,9 @@
       return `<span class="pill cs-${live ? "live" : has ? "ready" : "none"}">${live ? "Live" : has ? "Ready" : "Not started"}</span>`;
     };
     const schedule = `<section class="card dash"><div class="row" style="flex-wrap:wrap"><h2>Content schedule</h2><span style="display:flex;gap:6px;flex-wrap:wrap"><span class="pill cs-live">Live</span><span class="pill cs-ready">Ready</span><span class="pill cs-none">Not started</span></span></div>
-      <div class="scroll"><table><thead><tr><th>Month</th><th>Fruit</th>${cols.map(c => `<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${(day() < "2027-01-01" ? [[11, 2026], [12, 2026]] : []).map(([m, y]) => { const f = FRUIT[m - 1], ym = `${y}-${m}`;
+      <div class="scroll"><table><thead><tr><th>Month</th><th>Fruit</th>${cols.map(c => `<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${(day() < `${SEASON}-01-01` ? [[11, Number(SEASON) - 1], [12, Number(SEASON) - 1]] : []).map(([m, y]) => { const f = FRUIT[m - 1], ym = `${y}-${m}`;
           return `<tr${day().startsWith(ym) ? ' class="cur"' : ""}><td><b>${f[0].slice(0, 3)} ${y}</b></td><td>${esc(monthFocus(ym)?.focus || f[1])}</td>${cols.map(c => `<td>${cell(m, c[0], y)}</td>`).join("")}</tr>`; }).join("")}${FRUIT.map((f, i) =>
-        `<tr${day().startsWith("2027-") && i + 1 === curM ? ' class="cur"' : ""}><td><b>${f[0].slice(0, 3)} 2027</b></td><td>${esc(monthFocus(`2027-${String(i + 1).padStart(2, "0")}`)?.focus || f[1])}</td>${cols.map(c => `<td>${cell(i + 1, c[0])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+        `<tr${day().startsWith(`${SEASON}-`) && i + 1 === curM ? ' class="cur"' : ""}><td><b>${f[0].slice(0, 3)} ${SEASON}</b></td><td>${esc(monthFocus(`${SEASON}-${String(i + 1).padStart(2, "0")}`)?.focus || f[1])}</td>${cols.map(c => `<td>${cell(i + 1, c[0])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <p class="sub" style="font-size:13px">${state.videoIssue ? "Leader video folder: " + esc(state.videoIssue) : "Upload each month’s MP4 to the ministry’s leader video Dropbox folder, copy that video’s share link, then tap Add video for the month and paste it."}</p></section>`;
     if (mentorView) return `<section class="card dash"><h2>Your Branch couples</h2>${roster.length ? `<div class="avatars big">${roster.map(c => circleOf(c)).join("")}</div>` : empty("Couples assigned to you will appear here.")}</section>
       ${state.errors.participation ? card("Participation", empty(state.errors.participation)) : ""}${tiles}
@@ -1055,7 +1058,7 @@
     }, { passive: true });
     addEventListener("touchend", async () => {
       if (y0 == null) return; y0 = null;
-      if (h >= 60 && state.account && !state.loading) { ind.firstChild.textContent = "Refreshing…"; ind.style.height = "48px"; photos.clear(); await loadView(); }
+      if (h >= 60 && state.account && !state.loading) { ind.firstChild.textContent = "Refreshing…"; ind.style.height = "48px"; clearPhotos(); await loadView(); }
       ind.style.height = "0"; h = 0;
     });
   })();
@@ -1179,7 +1182,7 @@
     const input = event.target;
     if (!["pf-photo", "pf-couple"].includes(input.id) || !input.files?.[0]) return;
     state.message = "Uploading photo…"; render();
-    try { await uploadPhoto(input.dataset.field, input.files[0]); photos.clear(); state.message = "Photo updated."; }
+    try { await uploadPhoto(input.dataset.field, input.files[0]); clearPhotos(); state.message = "Photo updated."; }
     catch (error) { state.message = error.userMessage || "Couldn’t update the photo. " + notice(error); }
     input.value = "";
     render();
@@ -1266,9 +1269,9 @@
       }
       if (form.dataset.form === "rsvp") {
         const event = values.get("event"), response = values.get("response");
-        const published = (state.rows.content || []).map(D.parse).some(row => row.kind === "event" && row.season === "2027" && row.event === event);
+        const published = (state.rows.content || []).map(D.parse).some(row => row.kind === "event" && row.season === SEASON && row.event === event);
         if (!published || !D.events.includes(event) || !["yes", "no"].includes(response)) throw new Error("Invalid RSVP");
-        await save("pilotIntake", `rsvp:2027:${event}`, { version: 1, kind: "rsvp", season: "2027", event, response });
+        await save("pilotIntake", `rsvp:${SEASON}:${event}`, { version: 1, kind: "rsvp", season: SEASON, event, response });
       }
       if (form.dataset.form === "journal") {
         const item = state.journal, data = D.parse(item);

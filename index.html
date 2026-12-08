@@ -299,9 +299,10 @@ th:first-child,td:first-child{padding-left:0}
   paint();
 })();
 </script>
-<script src="serve-menu.js?v=6"></script>
+<script src="serve-menu.js?v=7"></script>
 
 <script src="config.js"></script>
+<script src="src/data.js?v=38"></script>
 <script>
 /* ============================================================
    CONFIGURATION: same pattern as RCI Productions.
@@ -312,7 +313,7 @@ th:first-child,td:first-child{padding-left:0}
 const CONFIG = window.RCI_CONFIG;
 const onAppHost = CONFIG.appHosts.includes(location.hostname) && location.pathname.startsWith(CONFIG.appPath);
 const DEMO = new URLSearchParams(location.search).has("demo") || !onAppHost;
-const APP_VERSION = "67";
+const APP_VERSION = "68";
 
 /* ---------- content (moves to the Monthly Content list when live) ---------- */
 const TYPES = {
@@ -352,11 +353,9 @@ const JAN = [
   ["What are you most thankful for about me right now?","Appreciate"],
   ["Sunday check-in + January reflection","Check-in"]
 ];
-const MONTHS = [
-  ["Jan","The Vine","done","#2F5D3F"],["Feb","Love","done","#B23A48"],["Mar","Joy","done","#D99A1E"],["Apr","Peace","done","#3E7CB1"],
-  ["May","Patience","now","#C4955F"],["Jun","Kindness","later"],["Jul","Goodness","later"],["Aug","Faithfulness","later"],
-  ["Sep","Gentleness","later"],["Oct","Self-control","later"],["Nov","Gratitude","later"],["Dec","Harvest","reveal"]
-];
+// Demo progress for each month; the fruit names and colors come from the shared list in src/data.js.
+const DEMO_STAGE = ["done","done","done","done","now","later","later","later","later","later","later","reveal"];
+const MONTHS = window.RCIData.fruit.map((f, i) => [f[0].slice(0, 3), f[1], DEMO_STAGE[i], f[3]]);
 
 /* ---------- state (demo: kept in this browser only) ---------- */
 const DEFAULT_STATE = {
@@ -701,7 +700,6 @@ render(); lastView = current();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 <script src="vendor/msal-browser.min.js" defer></script>
-<script src="src/data.js?v=37" defer></script>
-<script src="live.js?v=50" defer></script>
+<script src="live.js?v=51" defer></script>
 </body>
 </html>

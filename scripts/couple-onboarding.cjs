@@ -224,7 +224,6 @@ async function run(log = console.log) {
       for (const person of spouses) {
         for (const source of sourceLists) await grant(source, person.principalId, getRole("Contribute"));
         await grant(list("Monthly Content"), person.principalId, getRole("Read"));
-        await grant("web/GetFolderByServerRelativePath(decodedurl='" + encodeURIComponent(site.pathname + "/Shared Documents/Leader Videos") + "')/ListItemAllFields", person.principalId, getRole("Read"));
       }
       if (!reserved.active) await sp.merge(rosterPath, {
         Title: data.name, Spouse1Name: spouses[0].name, Spouse2Name: spouses[1].name,
