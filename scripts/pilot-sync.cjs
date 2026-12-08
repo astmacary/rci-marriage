@@ -162,6 +162,17 @@ async function run(log = console.log) {
   const sealedRecipients = new Map();
   const coupleById = new Map(couples.map(couple => [couple.id, couple.data]));
   let journalErrors = 0;
+  // Each sealed note is decrypted once per run (not again on a retry). A note that can't be decrypted is
+  // counted once, logged, and left unreleased; it doesn't mark every run as failed.
+  const decrypted = new Map();
+  function releaseText(note) {
+    const key = `${note.month}:${note.memberId}`;
+    if (!decrypted.has(key)) {
+      try { decrypted.set(key, decryptNote(note.data, RCI_SEALED_PRIVATE_KEY)); }
+      catch { decrypted.set(key, null); noteErrors++; }
+    }
+    return decrypted.get(key);
+  }
   // Writes Orchard months and released sealed notes into one couple's journal folder.
   // Returns the notes now released. Retries once if the couple saved to the folder at the same moment.
   async function updateJournalFolder(journal) {
@@ -173,9 +184,8 @@ async function run(log = console.log) {
       const releasedNotes = [...(old.releasedNotes || [])];
       for (const note of journal.notes.values()) {
         if (releasedNotes.some(saved => saved.month === note.month && saved.memberId === note.memberId)) continue;
-        try {
-          releasedNotes.push({ season, month: note.month, memberId: note.memberId, author: note.author, text: decryptNote(note.data, RCI_SEALED_PRIVATE_KEY) });
-        } catch { noteErrors++; }
+        const text = releaseText(note);
+        if (text !== null) releasedNotes.push({ season, month: note.month, memberId: note.memberId, author: note.author, text });
       }
       if (JSON.stringify(old.pilotMonths || []) === JSON.stringify(pilotMonths) &&
           JSON.stringify(old.releasedNotes || []) === JSON.stringify(releasedNotes)) return releasedNotes;
@@ -231,7 +241,8 @@ async function run(log = console.log) {
     await notifyOnce("sunday-check-in", `sunday:${date}`, recipients);
   }
   if (journalErrors) log(`${journalErrors} couple journals could not be updated this run; they will be retried.`);
-  if (noteErrors || journalErrors) throw new Error(`${noteErrors} sealed notes could not be released; ${journalErrors} journals could not be updated`);
+  if (noteErrors) log(`${noteErrors} sealed notes could not be decrypted and were left sealed. Check the sealing key.`);
+  if (journalErrors) throw new Error(`${journalErrors} journals could not be updated`);
 }
 
 if (require.main === module) run().catch(error => {

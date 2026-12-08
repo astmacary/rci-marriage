@@ -125,8 +125,14 @@
       spouse1: str(f.Spouse1Answer), spouse2: str(f.Spouse2Answer) };
   }).filter(Boolean).sort((a, b) => b.date.localeCompare(a.date) || Number(b.id) - Number(a.id));
   // Which side of a shared item belongs to the signed-in spouse.
-  // Uses the Spouse 1/Spouse 2 email columns by position, so a blank Spouse 1 email can't shift spouse 2 into slot 1.
-  const side = (couple, email) => {
+  // Which spouse is signed in. The Microsoft account ID (saved in roster order at onboarding) decides first,
+  // because a sign-in name can differ from the email on the roster. Then the Spouse 1/Spouse 2 email columns
+  // by position, so a blank Spouse 1 email can't shift spouse 2 into slot 1.
+  const side = (couple, email, oid) => {
+    const id = String(oid || "").toLowerCase();
+    const members = Array.isArray(couple?.members) ? couple.members : [];
+    const at = id ? members.findIndex(member => String(member?.objectId || "").toLowerCase() === id) : -1;
+    if (at === 0 || at === 1) return at === 1 ? "spouse2" : "spouse1";
     const e = String(email || "").toLowerCase();
     if (!e) return "";
     if (String(couple?.email1 || "").toLowerCase() === e) return "spouse1";
