@@ -190,7 +190,22 @@ async function run(log = console.log) {
     }
   }
   log(`Processed ${result.participation.size} participation and ${result.rsvps.size} RSVP projections.`);
-  for (const [month, recipients] of sealedRecipients) await sendMarriageNotifications("sealed-note", `sealed:${month}`, recipients);
+  // The scheduler runs several times inside each notification window, so record each send in the
+  // Participation list and skip it on later runs. Only couples not yet notified for that event get it.
+  const sentTitle = eventId => `notified:${eventId}`;
+  const sentRows = new Map(participationRows.filter(item => String(item.fields?.Title || "").startsWith("notified:")).map(item => [item.fields.Title, item]));
+  async function notifyOnce(kind, eventId, recipients) {
+    const prior = sentRows.get(sentTitle(eventId));
+    const already = new Set(prior ? parse(prior).memberIds || [] : []);
+    const fresh = new Set([...recipients].filter(id => !already.has(id)));
+    if (!fresh.size) return;
+    await sendMarriageNotifications(kind, eventId, fresh);
+    if (!process.env.RCI_MARRIAGE_PUSH_KEY) return;
+    const fields = { Title: sentTitle(eventId), AppData: JSON.stringify({ version: 1, kind: "notification-sent", eventId, memberIds: [...already, ...fresh].sort() }) };
+    if (prior) await request(`${path("Participation")}/${prior.id}/fields`, "PATCH", fields, prior.eTag);
+    else await request(path("Participation"), "POST", { fields });
+  }
+  for (const [month, recipients] of sealedRecipients) await notifyOnce("sealed-note", `sealed:${month}`, recipients);
   const date = ministryDay(new Date(now));
   const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(now));
   if (date >= "2027-01-25" && date.startsWith(season + "-") && new Date(date + "T00:00:00Z").getUTCDay() === 0 && hour >= 9 && hour < 12) {
@@ -202,7 +217,7 @@ async function run(log = console.log) {
         if (!flags?.checkedIn) recipients.add(memberId);
       });
     }
-    await sendMarriageNotifications("sunday-check-in", `sunday:${date}`, recipients);
+    await notifyOnce("sunday-check-in", `sunday:${date}`, recipients);
   }
   if (noteErrors) throw new Error(`${noteErrors} sealed notes could not be released`);
 }
