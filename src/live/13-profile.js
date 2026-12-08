@@ -59,6 +59,7 @@
         <span style="font-weight:600">Preferred gathering method</span>${pills("gathering", c.gathering, ["In person", "Virtual"])}
         <p class="form-status sub" role="status" style="margin:0"></p></form>
       ${notificationSettings()}
+      ${card("Load timings", `<p class="sub" style="margin:0">Shows how long each page and request takes, to help track down slowness.</p>${button("timing-toggle", timingOn() ? "Turn off load timings" : "Turn on load timings")}`)}
       <button class="btn ghost" type="button" data-live="signout">Sign out</button>`;
   }
   const HEIC_MESSAGE = "HEIC photos can’t be uploaded. Please choose a JPG or PNG. On iPhone, go to Settings → Camera → Formats and pick “Most Compatible,” or take a screenshot of the photo and upload that.";

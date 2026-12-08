@@ -8,7 +8,9 @@
         graph(`${base("reveals")}/items/${encodeURIComponent(couple.journalItemId)}?$expand=fields`), rows("reveals")]);
       state.journal = folder; state.shared = D.shared(items, couple); state.notes = D.notes(items, couple);
     } catch (error) { state.errors.reveals = notice(error); return; }
-    await moveLegacyNotes(couple);
+    // Moving old notes needs a separate SharePoint token, which can take seconds on phones.
+    // It runs in the background, once per app session, so no page waits for it.
+    if (!state.notesMoveTried) { state.notesMoveTried = true; moveLegacyNotes(couple).then(moved => { if (moved && ["journal", "orchard"].includes(state.view)) render(); }); }
   }
   // Each journal note is its own item inside the couple's private journal folder, so it keeps the folder's
   // couple-only permissions and the folder's single text field never fills up.
@@ -26,7 +28,7 @@
   // The old copies are removed only after every note is confirmed as an item; until then both are shown once.
   async function moveLegacyNotes(couple) {
     const legacy = D.parse(state.journal).entries;
-    if (!Array.isArray(legacy) || !legacy.length || state.movingNotes) return;
+    if (!Array.isArray(legacy) || !legacy.length || state.movingNotes) return false;
     state.movingNotes = true;
     try {
       const idOf = entry => String(entry.id || entry.date || "");
@@ -37,7 +39,8 @@
       const moved = D.notes(await rows("reveals"), couple);
       state.notes = moved;
       if (legacy.every(entry => moved.some(note => note.id === idOf(entry)))) await updateJournal({ entries: [] });
-    } catch { /* Old notes stay where they are and are tried again next time. */ }
+      return true;
+    } catch { return false; /* Old notes stay where they are and are tried again next session. */ }
     finally { state.movingNotes = false; }
   }
   // Both answers side by side, the signed-in spouse first.

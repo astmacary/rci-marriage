@@ -56,7 +56,7 @@ async function liveHarness({ deniedAnswers = false } = {}) {
   const context = vm.createContext({
     window: { RCI_APP: { DEMO: false }, RCI_CONFIG: { clientId: 'public-id', tenantId: 'tenant', siteHost: 'example.sharepoint.com', sitePath: '/sites/Test', lists: names, leaderIds: ['person-a'] }, RCIData: D },
     document: { getElementById: () => root, addEventListener: (name, cb) => { listeners[name] = cb; } },
-    AbortController, URL, Date, msal: { PublicClientApplication: Auth },
+    AbortController, URL, Date, performance, msal: { PublicClientApplication: Auth },
     FormData: class { constructor(form) { return form.values; } },
     fetch: async (url, options) => {
       const path = String(url); calls.push({ path, options });

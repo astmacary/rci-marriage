@@ -6,6 +6,7 @@
   }
   async function loadView() {
     state.loading = true; render();
+    const viewStarted = performance.now(), viewName = state.view;
     try {
       // Leader screens only for leaders; a saved screen from someone else's role falls back to Home.
       if (state.view === "leaders" && !isLeader()) state.view = "today";
@@ -38,6 +39,7 @@
       if (["leaders", "grow"].includes(state.view)) loadLeaderVideos();
       if (["today", "checkin", "journal", "orchard", "branch"].includes(state.view)) await loadJournal();
     } catch (error) { state.message = notice(error); }
+    timed(`Whole page: ${viewName}`, viewStarted, 0, "done");
     state.loading = false; render();
   }
   // The signed-in spouse's side of the couple row, and the other spouse's details.

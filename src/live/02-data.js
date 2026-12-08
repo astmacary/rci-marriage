@@ -14,12 +14,29 @@
     if (error.status === 401 || error.name === "InteractionRequiredAuthError") return "Please sign in again to reconnect to Microsoft.";
     return "The connection could not finish. Your response has not been confirmed saved. Check your saved entries before trying again.";
   }
+  // Load timings: turned on from Profile (or ?timing=on), they list how long each token and request took.
+  const timingKey = "rci-marriage:timing";
+  try { const t = new URLSearchParams(location.search).get("timing"); if (t === "on") localStorage.setItem(timingKey, "1"); if (t === "off") localStorage.removeItem(timingKey); } catch { /* No location or storage. */ }
+  const timingOn = () => { try { return localStorage.getItem(timingKey) === "1"; } catch { return false; } };
+  const timings = [];
+  function timed(what, started, tokenMs, status) {
+    if (!timingOn()) return;
+    timings.unshift({ what, tokenMs: Math.round(tokenMs), ms: Math.round(performance.now() - started), status, at: new Date().toLocaleTimeString() });
+    timings.length = Math.min(timings.length, 40);
+  }
+  // A short, readable name for a request: the list name instead of its ID.
+  const describe = url => { let text = decodeURIComponent(url.pathname).replace(/^\/v1\.0\/sites\/[^/]+/, "").replace(/^.*\/_api\//, "SharePoint: ");
+    const names = new Map(Object.entries(state.lists).filter(([, id]) => id).map(([key, id]) => [id, C.lists[key]]));
+    return text.split("/").map(part => names.get(part) || part).join("/").replace(/^\/lists\//, "").slice(0, 80); };
   async function graph(path, options = {}) {
     const url = new URL(path, "https://graph.microsoft.com/v1.0/");
     if (url.origin !== "https://graph.microsoft.com" || !(url.pathname.startsWith("/v1.0/sites/") || url.pathname === "/v1.0/me/photo/$value")) throw new Error("Unexpected data destination");
+    const started = performance.now();
     const token = await auth.acquireTokenSilent({ scopes, account: state.account });
+    const tokenMs = performance.now() - started;
     const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal,
       headers: { Authorization: `Bearer ${token.accessToken}`, "Content-Type": "application/json", ...options.headers } });
+    timed(describe(url), started, tokenMs, response.status);
     if (!response.ok) { const error = new Error("Microsoft request failed"); error.status = response.status; throw error; }
     if (options.raw) return response;
     return response.status === 204 ? null : response.json();

@@ -12,6 +12,10 @@
       return;
     },
     "signin": async target => { await auth.loginRedirect({ scopes, redirectUri: C.redirectUri }); },
+    "timing-toggle": async target => {
+      try { if (timingOn()) localStorage.removeItem(timingKey); else localStorage.setItem(timingKey, "1"); } catch { /* Storage unavailable. */ }
+      timings.length = 0; render();
+    },
     "push-on": async target => { await changePush(true); },
     "push-off": async target => {
       await changePush(false);

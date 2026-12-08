@@ -79,7 +79,13 @@
   async function sp(path, { silent = false, ...opts } = {}, level = "write") {
     const url = new URL(`https://${C.siteHost}${C.sitePath}/_api/${path}`);
     if (url.hostname !== C.siteHost) throw new Error("Unexpected data destination");
-    const res = await fetch(url, { ...opts, headers: { Authorization: "Bearer " + await spToken(level, silent), Accept: "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata", ...(opts.headers || {}) } });
+    const started = performance.now();
+    let tokenValue;
+    try { tokenValue = await spToken(level, silent); }
+    catch (error) { timed(describe(url) + " (token failed)", started, performance.now() - started, 0); throw error; }
+    const tokenMs = performance.now() - started;
+    const res = await fetch(url, { ...opts, headers: { Authorization: "Bearer " + tokenValue, Accept: "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata", ...(opts.headers || {}) } });
+    timed(describe(url), started, tokenMs, res.status);
     if (!res.ok) { const body = await res.json().catch(() => null); const e = new Error(body?.["odata.error"]?.message?.value || `SharePoint returned ${res.status}.`); e.status = res.status; throw e; }
     return res.status === 204 ? null : res.json().catch(() => null);
   }
