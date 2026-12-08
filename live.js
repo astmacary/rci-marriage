@@ -76,6 +76,15 @@
       ${push.message ? `<p role="alert" class="sub">${esc(push.message)}</p>` : ""}<button class="btn badge-red" type="button" data-live="push-on" ${push.busy ? "disabled" : ""}>${push.busy ? "Please wait…" : "Enable Notifications"}</button></section>`;
   }
 
+  // Profile switch for lock-screen notifications on this device.
+  function notificationSettings() {
+    if (!pushSupported()) return "";
+    const blocked = Notification.permission === "denied";
+    const body = blocked ? `<p class="sub" style="margin:0">Notifications are blocked for this app. You can allow them in your device settings.</p>`
+      : `<p class="sub" style="margin:0">${push.enabled ? "On for this device." : "Off for this device."}</p>${push.message ? `<p role="alert" class="sub" style="margin:0">${esc(push.message)}</p>` : ""}
+        <button class="btn ghost" type="button" data-live="${push.enabled ? "push-off" : "push-on"}" ${push.busy || (!push.enabled && !push.key) ? "disabled" : ""}>${push.busy ? "Please wait…" : push.enabled ? "Turn off notifications" : "Turn on notifications"}</button>`;
+    return card("Notifications", body);
+  }
   const siteUrl = `https://${C.siteHost}${C.sitePath}`;
   const longDate = ymd => { const [y, m, d] = String(ymd).split("-").map(Number); return new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d))); };
   const day = D.ministryDay;
@@ -125,7 +134,13 @@
     delete state.errors[key];
     try { state.rows[key] = await rows(key); }
     catch (error) { state.rows[key] = []; state.errors[key] = notice(error); }
+    if (key === "content") state.content = state.rows.content.map(item => ({ item, app: D.parse(item), data: D.read("content", item) }));
   }
+  // Monthly Content, parsed once per load: app = raw AppData, data = named columns with AppData fallback.
+  const contentRows = () => state.content || [];
+  const contentApp = () => contentRows().map(row => row.app);
+  const sealedConfig = () => contentApp().find(row => row.kind === "sealed-release" && row.season === SEASON);
+  const eventDetails = event => contentApp().find(row => row.kind === "event" && row.event === event && row.season === SEASON);
   // Leader videos live in the ministry's Dropbox folder. Each month's video is a Dropbox share link
   // saved as a "Video" row in Monthly Content (dated the 1st of that month).
   const isVideoMonth = value => /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
@@ -135,8 +150,8 @@
   function loadLeaderVideos() {
     state.leaderVideos = {};
     state.videoIssue = "";
-    for (const item of state.rows.content || []) {
-      const data = D.read("content", item), month = String(data.date || "").slice(0, 7);
+    for (const { item, data } of contentRows()) {
+      const month = String(data.date || "").slice(0, 7);
       if (data.kind === "video" && isVideoMonth(month) && dropboxLink(data.url))
         state.leaderVideos[month] = { id: String(item.id), url: data.url, eTag: item.eTag, lastModifiedDateTime: item.lastModifiedDateTime };
     }
@@ -200,12 +215,14 @@
   async function loadView() {
     state.loading = true; render();
     try {
+      // Leader screens only for leaders; a saved screen from someone else's role falls back to Home.
+      if (state.view === "leaders" && !isLeader()) state.view = "today";
       if (!state.site) {
         state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
         const lists = await pages(`sites/${state.site.id}/lists?$select=id,displayName`);
         for (const [key, name] of Object.entries(C.lists)) state.lists[key] = lists.find(list => list.displayName === name)?.id;
       }
-      const needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
+      let needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
         : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
         : state.view === "checkin" ? ["checkins", "couples"]
         : state.view === "journal" ? ["couples", "content", "pilotIntake"]
@@ -214,6 +231,11 @@
         : ["couple", "profile"].includes(state.view) ? ["couples"]
         : state.view === "grow" ? ["content", "couples", "pilotIntake"]
         : state.view === "gather" ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
+      // Mentor screens: check the roster first, and skip the mentor-only lists for couples who aren't mentors.
+      if (state.view === "mentor" && !isLeader()) {
+        await load("couples");
+        if (!isMentor(myCouple())) { state.view = "profile"; needed = ["couples"]; }
+      }
       const tasks = needed.map(load);
       if (state.view === "leaders" && state.lists.onboarding) tasks.push(load("onboarding"));
       await Promise.all(tasks);
@@ -238,11 +260,8 @@
   function celebrateOpening() {
     const couple = profile(), today = day();
     if (!couple || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
-    const monthDay = today.slice(5), year = Number(today.slice(0, 4));
-    const feb28InNonLeapYear = monthDay === "02-28" && new Date(Date.UTC(year, 1, 29)).getUTCMonth() !== 1;
-    const birthday = [couple.birthday1, couple.birthday2].some(date =>
-      date?.slice(5) === monthDay || (feb28InNonLeapYear && date?.slice(5) === "02-29"));
-    const anniversary = couple.anniversary?.slice(5) === monthDay;
+    const birthday = [couple.birthday1, couple.birthday2].some(date => D.sameYearlyDay(date, today));
+    const anniversary = D.sameYearlyDay(couple.anniversary, today);
     if (!birthday && !anniversary) return;
     const key = "rci-marriage:opening-celebration";
     try { if (localStorage.getItem(key) === today) return; } catch { /* Storage can be unavailable. */ }
@@ -315,14 +334,45 @@
   }
   async function loadJournal() {
     delete state.errors.reveals;
-    state.journal = null; state.shared = [];
+    state.journal = null; state.shared = []; state.notes = [];
     const couple = profile();
     if (!couple?.journalItemId) return;
     try {
       const [folder, items] = await Promise.all([
         graph(`${base("reveals")}/items/${encodeURIComponent(couple.journalItemId)}?$expand=fields`), rows("reveals")]);
-      state.journal = folder; state.shared = D.shared(items, couple);
-    } catch (error) { state.errors.reveals = notice(error); }
+      state.journal = folder; state.shared = D.shared(items, couple); state.notes = D.notes(items, couple);
+    } catch (error) { state.errors.reveals = notice(error); return; }
+    await moveLegacyNotes(couple);
+  }
+  // Each journal note is its own item inside the couple's private journal folder, so it keeps the folder's
+  // couple-only permissions and the folder's single text field never fills up.
+  const journalList = () => `web/lists/getbytitle('${C.lists.reveals.replace(/'/g, "''")}')`;
+  async function addJournalNote(entry, couple) {
+    const folder = await sp(`${journalList()}/items(${Number(couple.journalItemId)})/Folder?$select=ServerRelativeUrl`);
+    if (!folder?.ServerRelativeUrl) throw new Error("Your journal folder couldn’t be found. Refresh and try again.");
+    const result = await sp(`${journalList()}/AddValidateUpdateItemUsingPath`, { method: "POST", body: JSON.stringify({
+      listItemCreateInfo: { FolderPath: { DecodedUrl: folder.ServerRelativeUrl }, UnderlyingObjectType: 0 },
+      formValues: [{ FieldName: "Title", FieldValue: "note:" + entry.id }, { FieldName: "AppData", FieldValue: JSON.stringify({ ...entry, coupleKey: String(couple.coupleKey || "") }) }],
+      bNewDocumentUpdate: false }) });
+    if (!Array.isArray(result?.value) || result.value.some(field => field.HasException)) throw new Error("The note couldn’t be saved. Please try again.");
+  }
+  // One-time move of notes saved inside the folder's own field (the old format) into their own items.
+  // The old copies are removed only after every note is confirmed as an item; until then both are shown once.
+  async function moveLegacyNotes(couple) {
+    const legacy = D.parse(state.journal).entries;
+    if (!Array.isArray(legacy) || !legacy.length || state.movingNotes) return;
+    state.movingNotes = true;
+    try {
+      const idOf = entry => String(entry.id || entry.date || "");
+      for (const entry of legacy) {
+        if (!state.notes.some(note => note.id === idOf(entry)))
+          await addJournalNote({ version: 1, kind: "journal-entry", id: idOf(entry), date: String(entry.date || ""), text: String(entry.text || "") }, couple);
+      }
+      const moved = D.notes(await rows("reveals"), couple);
+      state.notes = moved;
+      if (legacy.every(entry => moved.some(note => note.id === idOf(entry)))) await updateJournal({ entries: [] });
+    } catch { /* Old notes stay where they are and are tried again next time. */ }
+    finally { state.movingNotes = false; }
   }
   // Both answers side by side, the signed-in spouse first.
   function pair(entry) {
@@ -348,13 +398,13 @@
   const FRUIT = D.fruit, FRUIT_COLOR = D.fruit.map(f => f[3]);
   const STEPS = ["Plant","Water","Grow","Harvest"];
   const parts = () => { const [y,m,d] = day().split("-").map(Number); return { y, m, d, date: new Date(Date.UTC(y, m - 1, d)) }; };
-  const monthFocus = month => (state.rows.content || []).map(D.parse)
+  const monthFocus = month => contentApp()
     .find(row => row.kind === "monthly-focus" && row.month === month);
   // Monthly Content columns on the month's focus row (scripture, prayer, declaration, reminder, activities, check-in prompts).
   function monthFields(month = day().slice(0, 7)) {
-    const rows = (state.rows.content || []).filter(item => D.parse(item).kind === "monthly-focus");
-    const row = rows.find(item => D.parse(item).month === month) || rows.find(item => String(D.parse(item).month || "").slice(5) === month.slice(5));
-    return row?.fields || {};
+    const rows = contentRows().filter(row => row.app.kind === "monthly-focus");
+    const row = rows.find(r => r.app.month === month) || rows.find(r => String(r.app.month || "").slice(5) === month.slice(5));
+    return row?.item.fields || {};
   }
   const lines = text => String(text || "").split(/\n+/).map(x => x.trim()).filter(Boolean);
   const paras = text => lines(text).map(x => `<p class="sp" style="margin:0 0 8px;white-space:pre-wrap">${esc(x)}</p>`).join("");
@@ -413,7 +463,7 @@
     return H("", "RCI Marriage");
   }
   function today() {
-    const content = (state.rows.content || []).map(item => ({ item, data: D.read("content", item) }));
+    const content = contentRows();
     const prompt = content.find(({data}) => data.kind === "prompt" && data.date === day());
     const f = currentFruit(), w = weekIndex();
     const hero = `<section class="month" aria-label="This month"><div class="row"><span class="label">${esc(f[0])} fruit</span><span style="font-size:12px;color:#C9D2DD;letter-spacing:.08em">FRUIT OF OUR UNION</span></div>
@@ -438,7 +488,7 @@
   }
   function grow() {
     if (state.errors.content) return panel("Grow", empty(state.errors.content));
-    const content = (state.rows.content || []).map(item => ({ item, data: D.read("content", item) }));
+    const content = contentRows();
     const order = ["video", "devotional", "challenge"];
     const schedule = content.map(({data}) => data)
       .filter(data => data.kind === "monthly-focus" && /^\d{4}-(0[1-9]|1[0-2])$/.test(data.month))
@@ -559,8 +609,9 @@
   function journal() {
     if (state.errors.couples || state.errors.reveals) return card("Our Journal", empty(state.errors.reveals || state.errors.couples));
     if (!state.journal) return card("Our Journal", empty("Your couple profile has not been linked to its private journal folder yet. Ask a ministry administrator to finish setup."));
-    const savedEntries = D.parse(state.journal).entries;
-    const entries = Array.isArray(savedEntries) ? savedEntries : [];
+    const legacy = D.parse(state.journal).entries;
+    const entries = [...(state.notes || []), ...(Array.isArray(legacy) ? legacy : []).filter(entry => !(state.notes || []).some(note => note.id === String(entry.id || entry.date || "")))]
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
     return card("Our shared journal", `<p class="sub">Notes added here are only visible to the two of you.</p>
       ${entries.map(entry=>`<article style="border-top:1px solid var(--line)"><p class="sub">${esc(entryDate(entry.date))}</p><p style="white-space:pre-wrap">${esc(entry.text)}</p></article>`).join("")}
       <form data-form="journal"><textarea id="journal-note" aria-label="Write a note to each other" placeholder="Write a note to each other…" name="text" maxlength="6000" rows="4" required></textarea><button class="btn" type="submit">Save to our journal</button><p role="status" class="form-status"></p></form>`) + sealed() + card("All our reveals", sharedList("reveal", 400, "No reveals yet."));
@@ -593,7 +644,7 @@
       + card("Sealed notes", notes || empty("Sealed notes appear here after they’re released at the end of each month."));
   }
   function sealed() {
-    const config = (state.rows.content || []).map(D.parse).find(row => row.kind === "sealed-release" && row.season === SEASON);
+    const config = sealedConfig();
     if (state.errors.content || state.errors.pilotIntake) return card("Sealed note", empty(state.errors.content || state.errors.pilotIntake));
     const month = day().slice(0, 7);
     const releaseAt = D.monthlyRelease(month);
@@ -615,12 +666,12 @@
   const canAddBranch = () => isMentor(myCouple()) && !!myBranchName();
   const canRemoveGathering = g => !!g.added && (isLeader() || (canAddBranch() && String(g.branch || "").toLowerCase() === myBranchName().toLowerCase()));
   function gatherings() {
-    return (state.rows.content || []).map(item => ({ ...D.read("content", item), itemId: String(item.id || "") })).filter(row => row.kind === "gathering" && /^\d{4}-\d{2}-\d{2}$/.test(String(row.date || "")) && canSeeGathering(row))
+    return contentRows().map(({ item, data }) => ({ ...data, itemId: String(item.id || "") })).filter(row => row.kind === "gathering" && /^\d{4}-\d{2}-\d{2}$/.test(String(row.date || "")) && canSeeGathering(row))
       .map(row => ({ ...row, end: /^\d{4}-\d{2}-\d{2}$/.test(String(row.end || "")) && row.end > row.date ? row.end : row.date })).sort((a, b) => a.date.localeCompare(b.date));
   }
   const ymdAdd = (ymd, n) => { const [y, m, d] = ymd.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
   function rsvpForm(event) {
-    const details = (state.rows.content || []).map(D.parse).find(row => row.kind === "event" && row.event === event && row.season === SEASON);
+    const details = eventDetails(event);
     if (!details) return empty("RSVPs open closer to the date.");
     const saved = own("pilotIntake").find(item => item.fields?.Title === `rsvp:${SEASON}:` + event);
     const selection = saved ? D.parse(saved).response : "";
@@ -653,9 +704,9 @@
     const people = (state.rows.couples || []).map(item => D.read("couples", item)).filter(c => c.kind === "couple" && c.active !== false);
     const first = n => String(n || "").trim().split(/\s+/)[0];
     const yearly = ymd => people.flatMap(c => [
-      c.birthday1 && c.birthday1.slice(5) === ymd.slice(5) ? { kind: "birthday", text: `${first(c.spouse1Name) || "Spouse"}’s birthday` } : null,
-      c.birthday2 && c.birthday2.slice(5) === ymd.slice(5) ? { kind: "birthday", text: `${first(c.spouse2Name) || "Spouse"}’s birthday` } : null,
-      c.anniversary && c.anniversary.slice(5) === ymd.slice(5) ? { kind: "anniversary", text: `${[first(c.spouse1Name), first(c.spouse2Name)].filter(Boolean).join(" & ") || "Couple"}’s anniversary`, years: Number(ymd.slice(0, 4)) - Number(c.anniversary.slice(0, 4)) } : null
+      D.sameYearlyDay(c.birthday1, ymd) ? { kind: "birthday", text: `${first(c.spouse1Name) || "Spouse"}’s birthday` } : null,
+      D.sameYearlyDay(c.birthday2, ymd) ? { kind: "birthday", text: `${first(c.spouse2Name) || "Spouse"}’s birthday` } : null,
+      D.sameYearlyDay(c.anniversary, ymd) ? { kind: "anniversary", text: `${[first(c.spouse1Name), first(c.spouse2Name)].filter(Boolean).join(" & ") || "Couple"}’s anniversary`, years: Number(ymd.slice(0, 4)) - Number(c.anniversary.slice(0, 4)) } : null
     ]).filter(Boolean);
     const on = ymd => list.filter(g => g.date <= ymd && ymd <= g.end);
     if (!state.gcal) state.gcal = { month: t.slice(0, 7), sel: t };
@@ -827,6 +878,7 @@
         <span style="font-weight:600">Preferred contact method</span>${pills("contact", c.contact, ["Text", "Call", "Email"])}
         <span style="font-weight:600">Preferred gathering method</span>${pills("gathering", c.gathering, ["In person", "Virtual"])}
         <p class="form-status sub" role="status" style="margin:0"></p></form>
+      ${notificationSettings()}
       <button class="btn ghost" type="button" data-live="signout">Sign out</button>`;
   }
   const HEIC_MESSAGE = "HEIC photos can’t be uploaded. Please choose a JPG or PNG. On iPhone, go to Settings → Camera → Formats and pick “Most Compatible,” or take a screenshot of the photo and upload that.";
@@ -888,7 +940,7 @@
     await loadJournal();
   }
   async function sealNote(text) {
-    const config = (state.rows.content || []).map(D.parse).find(row => row.kind === "sealed-release" && row.season === SEASON);
+    const config = sealedConfig();
     const month = day().slice(0, 7);
     const releaseAt = D.monthlyRelease(month);
     if (!text || text.length > 2000 || !config?.publicKey || day() < D.seasonDates.sealedOpens ||
@@ -1000,7 +1052,7 @@
       }).join("") || empty("No mentor requests yet.")}</section>`;
     const events = [["harvest", "Harvest Celebration"], ["retreat", "Marriage Retreat"]];
     const signups = `<section class="card dash"><h2>Sign-ups</h2>${state.errors.rsvps ? empty(state.errors.rsvps) : events.map(([k, name]) => `<div class="signup"><div class="row"><b>${name}</b><span>${going(k)} going</span></div>${bar(going(k), roster.length)}</div>`).join("")}</section>`;
-    const content = (state.rows.content || []).map(item => D.read("content", item));
+    const content = contentRows().map(row => row.data);
     const cols = [["video", "Leader Video"], ["devotional", "Devotional"]];
     const curM = Number(month.slice(5));
     const cell = (m, kind, y = Number(SEASON)) => {
@@ -1089,6 +1141,11 @@
     try {
       if (target.dataset.live === "signin") await auth.loginRedirect({ scopes, redirectUri: C.redirectUri });
       if (target.dataset.live === "push-on") await changePush(true);
+      if (target.dataset.live === "push-off") {
+        await changePush(false);
+        try { localStorage.removeItem(pushDoneKey); } catch { /* Storage can be unavailable. */ }
+        render();
+      }
       if (target.dataset.live === "couple-onboard-open" && state.view === "leaders" && state.lists.onboarding && !state.errors.onboarding) {
         state.addCouple = true; render(); document.getElementById("new-couple-name")?.focus();
       }
@@ -1269,17 +1326,17 @@
       }
       if (form.dataset.form === "rsvp") {
         const event = values.get("event"), response = values.get("response");
-        const published = (state.rows.content || []).map(D.parse).some(row => row.kind === "event" && row.season === SEASON && row.event === event);
+        const published = !!eventDetails(event);
         if (!published || !D.events.includes(event) || !["yes", "no"].includes(response)) throw new Error("Invalid RSVP");
         await save("pilotIntake", `rsvp:${SEASON}:${event}`, { version: 1, kind: "rsvp", season: SEASON, event, response });
       }
       if (form.dataset.form === "journal") {
-        const item = state.journal, data = D.parse(item);
-        if (!item.eTag) throw new Error("Refresh the journal before saving");
-        const entry = { version: 1, kind: "journal-entry", id: crypto.randomUUID(), date: new Date().toISOString(), text: values.get("text") };
-        D.validate(entry); const entries = [...(Array.isArray(data.entries) ? data.entries : []), entry];
-        if (JSON.stringify(entries).length > 55000) throw new Error("Journal capacity reached");
-        await updateJournal({ entries });
+        const couple = profile();
+        if (!state.journal || !couple?.journalItemId) throw new Error("Refresh the journal before saving.");
+        const entry = { version: 1, kind: "journal-entry", id: crypto.randomUUID(), date: new Date().toISOString(), text: String(values.get("text") || "") };
+        D.validate(entry);
+        await addJournalNote(entry, couple);
+        await loadJournal();
       }
       state.message = ["branch-message", "branch-reply", "gathering-add"].includes(form.dataset.form) ? "" : "Saved to SharePoint."; render();
     } catch (error) {

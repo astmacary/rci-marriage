@@ -137,3 +137,28 @@ test('shared journal items skip the folder, other couples and unknown kinds', ()
   assert.equal(D.side(couple, 'someone@x.org'), '');
 });
 
+test('spouse side follows the Spouse 1/Spouse 2 columns even when Spouse 1 email is blank', () => {
+  const c = D.read('couples', { fields: { Spouse2Email: 'two@x.org' } });
+  assert.equal(D.side(c, 'two@x.org'), 'spouse2');
+  assert.equal(D.side(c, 'someone@x.org'), '');
+  assert.equal(D.side({ memberEmails: ['one@x.org', 'two@x.org'] }, 'ONE@x.org'), 'spouse1');
+});
+test('Feb 29 birthdays and anniversaries show on Feb 28 in non-leap years only', () => {
+  assert.ok(D.sameYearlyDay('2000-02-29', '2027-02-28'));
+  assert.ok(!D.sameYearlyDay('2000-02-29', '2028-02-28'));
+  assert.ok(D.sameYearlyDay('2000-02-29', '2028-02-29'));
+  assert.ok(D.sameYearlyDay('1999-06-12', '2027-06-12'));
+  assert.ok(!D.sameYearlyDay('', '2027-06-12'));
+});
+test('journal notes are separate items, limited to the couple, oldest first', () => {
+  const couple = { coupleKey: 'A', journalItemId: '1' };
+  const note = (id, data) => ({ id, fields: { Title: 'note:' + id, AppData: JSON.stringify({ kind: 'journal-entry', ...data }) } });
+  const items = [
+    { id: '1', fields: { Title: 'note:folder', AppData: '{"kind":"journal-entry"}' } },
+    note('5', { id: 'b', coupleKey: 'A', date: '2027-02-01T00:00:00Z', text: 'second' }),
+    note('4', { id: 'a', coupleKey: 'A', date: '2027-01-01T00:00:00Z', text: 'first' }),
+    note('6', { id: 'c', coupleKey: 'B', date: '2027-01-05T00:00:00Z', text: 'other couple' }),
+    { id: '7', fields: { Kind: 'Reveal', Title: 'Prompt' } }
+  ];
+  assert.deepEqual(D.notes(items, couple).map(n => n.text), ['first', 'second']);
+});
