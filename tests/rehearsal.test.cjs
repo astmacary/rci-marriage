@@ -209,6 +209,10 @@ test("repair mode gives couples onboarded before this change the access they now
   w.env.RCI_ONBOARDING_ENABLED = "repair";
   const logs = await runJob(w, path.join(R, "scripts", "couple-onboarding.cjs"));
   assert.match(logs.join(" "), /Re-applied couple access for 2 couples/);
+  // Repair runs once: leaving the setting on repair does nothing on later runs.
+  const before = JSON.stringify(w.site.lists.map(list => [...list.assignments]));
+  assert.match((await runJob(w, path.join(R, "scripts", "couple-onboarding.cjs"))).join(" "), /already ran/);
+  assert.equal(JSON.stringify(w.site.lists.map(list => [...list.assignments])), before);
   assert.equal(hart.unique, true);
   assert.match(logs.join(" "), /Skipped 1 couples with accounts missing/);
   await app.open("profile"); await app.tap("profile-edit");
