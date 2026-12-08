@@ -601,14 +601,33 @@
       ${posts.map(post).join("") || empty("No messages yet. Say hello to your Branch.")}
       <p class="sub" style="font-size:12px;font-style:italic;margin:0">Only couples in this Branch see these messages in the app.</p>`);
   }
+  // This person's check-in for the current ministry week (Monday–Sunday), if they've sent one.
+  // Older check-ins were saved per day, so this matches by week rather than by the saved title.
+  function myWeekCheckin() {
+    const week = D.weekStart(day());
+    return own("checkins").filter(item => { const date = D.read("checkins", item).date; return date && D.weekStart(date) === week; })
+      .sort((a, b) => String(b.lastModifiedDateTime || "").localeCompare(String(a.lastModifiedDateTime || "")))[0] || null;
+  }
+  // Answers saved this week, for filling the form back in: ratings and each question's answer from the summary.
+  function weekCheckinValues(item, cp) {
+    if (!item) return { ratings: [], answers: [], mentor: false };
+    const data = D.read("checkins", item), lines = String(item.fields?.Summary || "").split("\n");
+    const answers = cp.qs.map((q, i) => {
+      const at = lines.indexOf(q), a = at >= 0 ? String(lines[at + 1] || "") : "";
+      if (a && a !== "-") return a;
+      return i === 0 ? String(data.need || "") : i === cp.qs.length - 1 ? String(data.saw || "") : "";
+    });
+    return { ratings: Array.isArray(data.ratings) ? data.ratings.map(Number) : [], answers, mentor: !!data.mentor };
+  }
   function checkin() {
-    const cp = checkinPrompts();
+    const cp = checkinPrompts(), prior = myWeekCheckin(), saved = weekCheckinValues(prior, cp);
     return `<form data-form="checkin" style="display:flex;flex-direction:column;gap:12px">
       <section class="card" style="gap:14px">${label("How we’re doing this week")}<p class="sub" style="font-size:15px;font-weight:600;color:var(--ink)">How was this week?</p><p class="sub" style="font-size:13px;margin-top:-8px">1 = not at all, 5 = very</p>
-      ${cp.rates.map((name, i) => `<fieldset style="border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:6px"><legend style="font-size:15px;font-weight:600;padding:0;margin-bottom:6px">${esc(name)}</legend><div class="rates">${[1,2,3,4,5].map(n => `<label class="rate"><input type="radio" name="rating${i}" value="${n}" required><span>${n}</span></label>`).join("")}</div></fieldset>`).join("")}</section>
-      <section class="card" style="gap:12px">${label("This week’s questions")}${cp.qs.map((q, i) => `<label for="live-q${i}">${esc(q)}</label><textarea id="live-q${i}" name="q${i}" maxlength="6000" rows="2"></textarea>`).join("")}</section>
-      <button class="btn" type="submit">Send check-in</button><p role="status" class="form-status sub" style="margin:0"></p>
-      <section class="card"><label class="tog-check"><input type="checkbox" name="mentor" value="yes"><span>We’d like our mentor couple to reach out</span></label><p class="sub" style="font-size:13px">Optional. Only your mentor couple gets a heads-up, with no details.</p></section>
+      ${cp.rates.map((name, i) => `<fieldset style="border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:6px"><legend style="font-size:15px;font-weight:600;padding:0;margin-bottom:6px">${esc(name)}</legend><div class="rates">${[1,2,3,4,5].map(n => `<label class="rate"><input type="radio" name="rating${i}" value="${n}" required ${saved.ratings[i] === n ? "checked" : ""}><span>${n}</span></label>`).join("")}</div></fieldset>`).join("")}</section>
+      <section class="card" style="gap:12px">${label("This week’s questions")}${cp.qs.map((q, i) => `<label for="live-q${i}">${esc(q)}</label><textarea id="live-q${i}" name="q${i}" maxlength="6000" rows="2">${esc(saved.answers[i] || "")}</textarea>`).join("")}</section>
+      ${prior ? `<p class="sub" style="margin:0;font-weight:600;color:var(--fig)">You’ve checked in this week. Sending again updates it.</p>` : ""}
+      <button class="btn" type="submit">${prior ? "Update check-in" : "Send check-in"}</button><p role="status" class="form-status sub" style="margin:0"></p>
+      <section class="card"><label class="tog-check"><input type="checkbox" name="mentor" value="yes" ${saved.mentor ? "checked" : ""}><span>We’d like our mentor couple to reach out</span></label><p class="sub" style="font-size:13px">Optional. Only your mentor couple gets a heads-up, with no details.</p></section>
       </form>`
       + panel("Our Check-In History", sharedList("check-in", 8, "Check-ins you and your spouse save will appear here."));
   }
@@ -1282,7 +1301,9 @@
         const cp = checkinPrompts(), ratings = [0,1,2,3].map(i=>Number(values.get(`rating${i}`)));
         const answers = cp.qs.map((q, i) => ({ q, a: String(values.get(`q${i}`) || "").trim() }));
         const summary = [...cp.rates.map((r, i) => `${r}: ${ratings[i] || "-"}/5`), "", ...answers.flatMap(x => [x.q, x.a || "-", ""])].join("\n").trim();
-        await save("checkins", `check-in:${day()}`, { version: 1, kind: "check-in", date: day(), ratings, prompts: cp.rates, answers, summary,
+        // One check-in per person per week: update this week's if there is one.
+        const logicalKey = myWeekCheckin()?.fields?.Title || `check-in:week:${D.weekStart(day())}`;
+        await save("checkins", logicalKey, { version: 1, kind: "check-in", date: day(), ratings, prompts: cp.rates, answers, summary,
           need: answers[0]?.a || "", saw: answers[answers.length - 1]?.a || "", mentor: values.get("mentor") === "yes" });
       }
       if (form.dataset.form === "branch-message" || form.dataset.form === "branch-reply") {
