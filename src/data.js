@@ -32,11 +32,24 @@
     date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
     return date.toISOString().slice(0, 10);
   };
+  // The ministry season. Change this one value (and publish that year's Monthly Content) to start a new year.
+  const season = "2027";
+  const seasonDates = {
+    remindersStart: `${season}-01-25`, // Sunday check-in reminders begin
+    sealedOpens: `${season}-01-29` // sealed notes can be written from this day
+  };
   const goals = [
-    { key: "spiritual", label: "Spiritual", date: "2027-01-25" },
-    { key: "relational", label: "Relational", date: "2027-01-26" },
-    { key: "practical", label: "Practical", date: "2027-01-27" }
+    { key: "spiritual", label: "Spiritual", date: `${season}-01-25` },
+    { key: "relational", label: "Relational", date: `${season}-01-26` },
+    { key: "practical", label: "Practical", date: `${season}-01-27` }
   ];
+  // Fruit of Our Union: [month, fruit, verse, color], shared by the demo and the live app.
+  const fruit = [["January","The Vine","John 15:5","#2F5D3F"],["February","Love","1 Corinthians 13:4–7","#B23A48"],["March","Joy","Philippians 4:4","#D99A1E"],
+    ["April","Peace","Colossians 3:15","#3E7CB1"],["May","Patience","Ephesians 4:2","#C4955F"],["June","Kindness","Ephesians 4:32","#C77D3A"],
+    ["July","Goodness","Galatians 6:10","#5B7F3A"],["August","Faithfulness","Proverbs 3:3","#6B4F9E"],["September","Gentleness","Proverbs 15:1","#4F8A8B"],
+    ["October","Self-control","Proverbs 25:28","#8A5A44"],["November","Gratitude","1 Thessalonians 5:18","#B8860B"],["December","Harvest","John 15:8","#C4955F"]];
+  // Notification service shared by the app (subscriptions) and the pilot sync (sending).
+  const pushApi = "https://rci-push-astmacary-16343.azurewebsites.net/api/push/";
   const events = ["retreat", "harvest"];
   const instant = value => typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
   // SharePoint date-only columns: write noon UTC so the day never shifts; read back as YYYY-MM-DD.
@@ -118,7 +131,7 @@
     return i === 1 ? "spouse2" : i === 0 ? "spouse1" : "";
   };
   const monthlyRelease = month => {
-    if (!/^2027-(0[1-9]|1[0-2])$/.test(month)) return NaN;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return NaN;
     const [year, number] = month.split("-").map(Number);
     const last = new Date(Date.UTC(year, number, 0, 12));
     const offset = new Intl.DateTimeFormat("en-US", {
@@ -126,7 +139,7 @@
     }).formatToParts(last).find(part => part.type === "timeZoneName").value.slice(3);
     return Date.parse(last.toISOString().slice(0, 10) + "T23:59:00" + offset);
   };
-  const api = { photoRaw, assetPath, monthlyRelease, ministryDay, weekStart, goals, events, instant, shared, side, parse, own, escape, safeLink, validate, read, columns, toDate, fromDate };
+  const api = { season, seasonDates, fruit, pushApi, photoRaw, assetPath, monthlyRelease, ministryDay, weekStart, goals, events, instant, shared, side, parse, own, escape, safeLink, validate, read, columns, toDate, fromDate };
   root.RCIData = api;
   if (typeof module !== "undefined") module.exports = api;
 })(typeof window === "undefined" ? globalThis : window);

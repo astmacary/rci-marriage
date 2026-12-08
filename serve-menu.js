@@ -67,7 +67,16 @@
       (teams ? '<div class="sm-label">Your teams</div>' + teams : "") +
       '<div class="sm-label">Your ministries</div>' + row("/rci-marriage/", "#0F6B73", RINGS, "Marriage", "You're here", '<span>' + svg('<path d="M20 6 9 17l-5-5"/>', 20) + '</span>', "sm-here");
     sheet.querySelector(".sm-x").addEventListener("click", close);
-    sheet.addEventListener("keydown", function(ev){ if (ev.key === "Escape") close(); });
+    sheet.addEventListener("keydown", function(ev){
+      if (ev.key === "Escape") { close(); return; }
+      // Keep keyboard focus inside the open menu.
+      if (ev.key !== "Tab") return;
+      var items = sheet.querySelectorAll("a[href],button:not([disabled])");
+      if (!items.length) return;
+      var first = items[0], last = items[items.length - 1];
+      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    });
     document.body.appendChild(back); document.body.appendChild(sheet);
     sheet.querySelector(".sm-x").focus();
   });

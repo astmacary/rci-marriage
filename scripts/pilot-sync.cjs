@@ -1,9 +1,8 @@
 // Run on a private scheduler with a managed identity. Never run in the browser.
 const { privateDecrypt, createDecipheriv, constants } = require("node:crypto");
-const { parse, read: readRow, ministryDay, weekStart, monthlyRelease, instant, events } = require("../src/data.js");
+const { parse, read: readRow, ministryDay, weekStart, monthlyRelease, instant, events, season, seasonDates, pushApi } = require("../src/data.js");
 
 const origin = "https://graph.microsoft.com";
-const season = "2027";
 const lower = value => String(value || "").toLowerCase();
 
 function project(roster, answers, checkins, intake, published, now) {
@@ -56,7 +55,7 @@ function project(roster, answers, checkins, intake, published, now) {
     }
     const releaseTime = monthlyRelease(month);
     if (source === "pilotIntake" && now >= releaseTime && data.kind === "sealed-note" && data.season === season &&
-        data.month === month && row.fields?.Title === `sealed:${month}` && date >= "2027-01-29" && date.startsWith(season + "-") && updated < releaseTime) {
+        data.month === month && row.fields?.Title === `sealed:${month}` && date >= seasonDates.sealedOpens && date.startsWith(season + "-") && updated < releaseTime) {
       const key = `${month}:${memberId}`;
       const previous = journal.notes.get(key);
       if (!previous || created < previous.created) journal.notes.set(key, { month, memberId, author: name, data, created });
@@ -93,7 +92,7 @@ async function sendMarriageNotifications(kind, eventId, recipients) {
   if (!key || !recipients.size) return;
   const memberIds = [...recipients];
   for (let i = 0; i < memberIds.length; i += 100) {
-    const response = await fetch("https://rci-push-astmacary-16343.azurewebsites.net/api/push/marriage-send", {
+    const response = await fetch(pushApi + "marriage-send", {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(30000),
       headers: { "Content-Type": "application/json", "x-functions-key": key },
       body: JSON.stringify({ kind, eventId, memberIds: memberIds.slice(i, i + 100) })
@@ -190,10 +189,11 @@ async function run(log = console.log) {
     }
   }
   log(`Processed ${result.participation.size} participation and ${result.rsvps.size} RSVP projections.`);
-  // The scheduler runs several times inside each notification window, so record each send in the
-  // Participation list and skip it on later runs. Only couples not yet notified for that event get it.
+  // The scheduler runs several times inside each notification window, so record each send
+  // and skip it on later runs. Only couples not yet notified for that event get it.
   const sentTitle = eventId => `notified:${eventId}`;
-  const sentRows = new Map(participationRows.filter(item => String(item.fields?.Title || "").startsWith("notified:")).map(item => [item.fields.Title, item]));
+  // Kept in Pilot Intake, which is author-only, so mentor couples (who can read Participation) never see them.
+  const sentRows = new Map(intake.filter(item => String(item.fields?.Title || "").startsWith("notified:")).map(item => [item.fields.Title, item]));
   async function notifyOnce(kind, eventId, recipients) {
     const prior = sentRows.get(sentTitle(eventId));
     const already = new Set(prior ? parse(prior).memberIds || [] : []);
@@ -202,13 +202,13 @@ async function run(log = console.log) {
     await sendMarriageNotifications(kind, eventId, fresh);
     if (!process.env.RCI_MARRIAGE_PUSH_KEY) return;
     const fields = { Title: sentTitle(eventId), AppData: JSON.stringify({ version: 1, kind: "notification-sent", eventId, memberIds: [...already, ...fresh].sort() }) };
-    if (prior) await request(`${path("Participation")}/${prior.id}/fields`, "PATCH", fields, prior.eTag);
-    else await request(path("Participation"), "POST", { fields });
+    if (prior) await request(`${path("Pilot Intake")}/${prior.id}/fields`, "PATCH", fields, prior.eTag);
+    else await request(path("Pilot Intake"), "POST", { fields });
   }
   for (const [month, recipients] of sealedRecipients) await notifyOnce("sealed-note", `sealed:${month}`, recipients);
   const date = ministryDay(new Date(now));
   const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(now));
-  if (date >= "2027-01-25" && date.startsWith(season + "-") && new Date(date + "T00:00:00Z").getUTCDay() === 0 && hour >= 9 && hour < 12) {
+  if (date >= seasonDates.remindersStart && date.startsWith(season + "-") && new Date(date + "T00:00:00Z").getUTCDay() === 0 && hour >= 9 && hour < 12) {
     const recipients = new Set();
     for (const { id, data } of couples) {
       if (data.kind !== "couple" || data.active === false) continue;
