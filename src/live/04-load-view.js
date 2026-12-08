@@ -3,15 +3,29 @@
     const lists = await pages(`sites/${state.site.id}/lists?$select=id,displayName`);
     for (const [key, name] of Object.entries(C.lists)) state.lists[key] = lists.find(list => list.displayName === name)?.id;
     state.listsCheckedAt = Date.now();
+    try { localStorage.setItem(listsKey(), JSON.stringify({ site: state.site.id, lists: state.lists })); } catch { /* Storage unavailable. */ }
+  }
+  // The site and list IDs are remembered per person, so the app can start loading data at once.
+  // They're checked again in the background on every start.
+  const listsKey = () => "rci-marriage:lists:" + oid();
+  function rememberedLists() {
+    try { const saved = JSON.parse(localStorage.getItem(listsKey()) || "null"); return saved?.site && saved.lists ? saved : null; } catch { return null; }
   }
   async function loadView() {
     state.loading = true; render();
+    const viewStarted = performance.now(), viewName = state.view;
     try {
       // Leader screens only for leaders; a saved screen from someone else's role falls back to Home.
       if (state.view === "leaders" && !isLeader()) state.view = "today";
       if (!state.site) {
-        state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
-        await findLists();
+        const saved = rememberedLists();
+        if (saved) {
+          state.site = { id: saved.site }; Object.assign(state.lists, saved.lists);
+          findLists().catch(() => null);
+        } else {
+          state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
+          await findLists();
+        }
       }
       let needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
         : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
@@ -33,11 +47,15 @@
       // so look the lists up again when this screen needs one the app hasn't seen yet.
       if (needed.some(key => C.lists[key] && !state.lists[key]) && Date.now() - (state.listsCheckedAt || 0) > 30000) await findLists();
       const tasks = needed.map(load);
+      // The journal needs only the roster, so it starts as soon as the roster arrives.
+      const journalViews = ["today", "checkin", "journal", "orchard", "branch"];
+      if (journalViews.includes(state.view)) tasks.push((needed.includes("couples") ? tasks[needed.indexOf("couples")] : Promise.resolve()).then(loadJournal));
       if (state.view === "leaders" && state.lists.onboarding) tasks.push(load("onboarding"));
       await Promise.all(tasks);
       if (["leaders", "grow"].includes(state.view)) loadLeaderVideos();
-      if (["today", "checkin", "journal", "orchard", "branch"].includes(state.view)) await loadJournal();
+
     } catch (error) { state.message = notice(error); }
+    timed(`Whole page: ${viewName}`, viewStarted, 0, "done");
     state.loading = false; render();
   }
   // The signed-in spouse's side of the couple row, and the other spouse's details.

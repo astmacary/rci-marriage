@@ -102,12 +102,29 @@
     if (error.status === 401 || error.name === "InteractionRequiredAuthError") return "Please sign in again to reconnect to Microsoft.";
     return "The connection could not finish. Your response has not been confirmed saved. Check your saved entries before trying again.";
   }
+  // Load timings: turned on from Profile (or ?timing=on), they list how long each token and request took.
+  const timingKey = "rci-marriage:timing";
+  try { const t = new URLSearchParams(location.search).get("timing"); if (t === "on") localStorage.setItem(timingKey, "1"); if (t === "off") localStorage.removeItem(timingKey); } catch { /* No location or storage. */ }
+  const timingOn = () => { try { return localStorage.getItem(timingKey) === "1"; } catch { return false; } };
+  const timings = [];
+  function timed(what, started, tokenMs, status) {
+    if (!timingOn()) return;
+    timings.unshift({ what, tokenMs: Math.round(tokenMs), ms: Math.round(performance.now() - started), status, at: new Date().toLocaleTimeString() });
+    timings.length = Math.min(timings.length, 40);
+  }
+  // A short, readable name for a request: the list name instead of its ID.
+  const describe = url => { let text = decodeURIComponent(url.pathname).replace(/^\/v1\.0\/sites\/[^/]+/, "").replace(/^.*\/_api\//, "SharePoint: ");
+    const names = new Map(Object.entries(state.lists).filter(([, id]) => id).map(([key, id]) => [id, C.lists[key]]));
+    return text.split("/").map(part => names.get(part) || part).join("/").replace(/^\/lists\//, "").slice(0, 80); };
   async function graph(path, options = {}) {
     const url = new URL(path, "https://graph.microsoft.com/v1.0/");
     if (url.origin !== "https://graph.microsoft.com" || !(url.pathname.startsWith("/v1.0/sites/") || url.pathname === "/v1.0/me/photo/$value")) throw new Error("Unexpected data destination");
+    const started = performance.now();
     const token = await auth.acquireTokenSilent({ scopes, account: state.account });
+    const tokenMs = performance.now() - started;
     const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal,
       headers: { Authorization: `Bearer ${token.accessToken}`, "Content-Type": "application/json", ...options.headers } });
+    timed(describe(url), started, tokenMs, response.status);
     if (!response.ok) { const error = new Error("Microsoft request failed"); error.status = response.status; throw error; }
     if (options.raw) return response;
     return response.status === 204 ? null : response.json();
@@ -129,12 +146,17 @@
   const base = key => `sites/${state.site.id}/lists/${state.lists[key]}`;
   async function rows(key) {
     if (!state.lists[key]) throw new Error("List is not configured");
-    return pages(`${base(key)}/items?$expand=fields&$top=200`);
+    // 999 per page (Graph's largest), so a big list such as Monthly Content arrives in one round, not several.
+    return pages(`${base(key)}/items?$expand=fields&$top=999`);
   }
   async function load(key) {
     delete state.errors[key];
     try { state.rows[key] = await rows(key); }
-    catch (error) { state.rows[key] = []; state.errors[key] = notice(error); }
+    catch (error) {
+      state.rows[key] = []; state.errors[key] = notice(error);
+      // A remembered list ID that no longer works: forget the saved IDs so the next start looks them up again.
+      if (error.status === 404) try { localStorage.removeItem("rci-marriage:lists:" + oid()); } catch { /* Storage unavailable. */ }
+    }
     if (key === "content") state.content = state.rows.content.map(item => ({ item, app: D.parse(item), data: D.read("content", item) }));
   }
   // Monthly Content, parsed once per load: app = raw AppData, data = named columns with AppData fallback.
@@ -218,15 +240,29 @@
     const lists = await pages(`sites/${state.site.id}/lists?$select=id,displayName`);
     for (const [key, name] of Object.entries(C.lists)) state.lists[key] = lists.find(list => list.displayName === name)?.id;
     state.listsCheckedAt = Date.now();
+    try { localStorage.setItem(listsKey(), JSON.stringify({ site: state.site.id, lists: state.lists })); } catch { /* Storage unavailable. */ }
+  }
+  // The site and list IDs are remembered per person, so the app can start loading data at once.
+  // They're checked again in the background on every start.
+  const listsKey = () => "rci-marriage:lists:" + oid();
+  function rememberedLists() {
+    try { const saved = JSON.parse(localStorage.getItem(listsKey()) || "null"); return saved?.site && saved.lists ? saved : null; } catch { return null; }
   }
   async function loadView() {
     state.loading = true; render();
+    const viewStarted = performance.now(), viewName = state.view;
     try {
       // Leader screens only for leaders; a saved screen from someone else's role falls back to Home.
       if (state.view === "leaders" && !isLeader()) state.view = "today";
       if (!state.site) {
-        state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
-        await findLists();
+        const saved = rememberedLists();
+        if (saved) {
+          state.site = { id: saved.site }; Object.assign(state.lists, saved.lists);
+          findLists().catch(() => null);
+        } else {
+          state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
+          await findLists();
+        }
       }
       let needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
         : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
@@ -248,11 +284,15 @@
       // so look the lists up again when this screen needs one the app hasn't seen yet.
       if (needed.some(key => C.lists[key] && !state.lists[key]) && Date.now() - (state.listsCheckedAt || 0) > 30000) await findLists();
       const tasks = needed.map(load);
+      // The journal needs only the roster, so it starts as soon as the roster arrives.
+      const journalViews = ["today", "checkin", "journal", "orchard", "branch"];
+      if (journalViews.includes(state.view)) tasks.push((needed.includes("couples") ? tasks[needed.indexOf("couples")] : Promise.resolve()).then(loadJournal));
       if (state.view === "leaders" && state.lists.onboarding) tasks.push(load("onboarding"));
       await Promise.all(tasks);
       if (["leaders", "grow"].includes(state.view)) loadLeaderVideos();
-      if (["today", "checkin", "journal", "orchard", "branch"].includes(state.view)) await loadJournal();
+
     } catch (error) { state.message = notice(error); }
+    timed(`Whole page: ${viewName}`, viewStarted, 0, "done");
     state.loading = false; render();
   }
   // The signed-in spouse's side of the couple row, and the other spouse's details.
@@ -360,7 +400,9 @@
         graph(`${base("reveals")}/items/${encodeURIComponent(couple.journalItemId)}?$expand=fields`), rows("reveals")]);
       state.journal = folder; state.shared = D.shared(items, couple); state.notes = D.notes(items, couple);
     } catch (error) { state.errors.reveals = notice(error); return; }
-    await moveLegacyNotes(couple);
+    // Moving old notes needs a separate SharePoint token, which can take seconds on phones.
+    // It runs in the background, once per app session, so no page waits for it.
+    if (!state.notesMoveTried) { state.notesMoveTried = true; moveLegacyNotes(couple).then(moved => { if (moved && ["journal", "orchard"].includes(state.view)) render(); }); }
   }
   // Each journal note is its own item inside the couple's private journal folder, so it keeps the folder's
   // couple-only permissions and the folder's single text field never fills up.
@@ -378,7 +420,7 @@
   // The old copies are removed only after every note is confirmed as an item; until then both are shown once.
   async function moveLegacyNotes(couple) {
     const legacy = D.parse(state.journal).entries;
-    if (!Array.isArray(legacy) || !legacy.length || state.movingNotes) return;
+    if (!Array.isArray(legacy) || !legacy.length || state.movingNotes) return false;
     state.movingNotes = true;
     try {
       const idOf = entry => String(entry.id || entry.date || "");
@@ -389,7 +431,8 @@
       const moved = D.notes(await rows("reveals"), couple);
       state.notes = moved;
       if (legacy.every(entry => moved.some(note => note.id === idOf(entry)))) await updateJournal({ entries: [] });
-    } catch { /* Old notes stay where they are and are tried again next time. */ }
+      return true;
+    } catch { return false; /* Old notes stay where they are and are tried again next session. */ }
     finally { state.movingNotes = false; }
   }
   // Both answers side by side, the signed-in spouse first.
@@ -862,7 +905,13 @@
   async function sp(path, { silent = false, ...opts } = {}, level = "write") {
     const url = new URL(`https://${C.siteHost}${C.sitePath}/_api/${path}`);
     if (url.hostname !== C.siteHost) throw new Error("Unexpected data destination");
-    const res = await fetch(url, { ...opts, headers: { Authorization: "Bearer " + await spToken(level, silent), Accept: "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata", ...(opts.headers || {}) } });
+    const started = performance.now();
+    let tokenValue;
+    try { tokenValue = await spToken(level, silent); }
+    catch (error) { timed(describe(url) + " (token failed)", started, performance.now() - started, 0); throw error; }
+    const tokenMs = performance.now() - started;
+    const res = await fetch(url, { ...opts, headers: { Authorization: "Bearer " + tokenValue, Accept: "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata", ...(opts.headers || {}) } });
+    timed(describe(url), started, tokenMs, res.status);
     if (!res.ok) { const body = await res.json().catch(() => null); const e = new Error(body?.["odata.error"]?.message?.value || `SharePoint returned ${res.status}.`); e.status = res.status; throw e; }
     return res.status === 204 ? null : res.json().catch(() => null);
   }
@@ -961,6 +1010,7 @@
         <span style="font-weight:600">Preferred gathering method</span>${pills("gathering", c.gathering, ["In person", "Virtual"])}
         <p class="form-status sub" role="status" style="margin:0"></p></form>
       ${notificationSettings()}
+      ${card("Load timings", `<p class="sub" style="margin:0">Shows how long each page and request takes, to help track down slowness.</p>${button("timing-toggle", timingOn() ? "Turn off load timings" : "Turn on load timings")}`)}
       <button class="btn ghost" type="button" data-live="signout">Sign out</button>`;
   }
   const HEIC_MESSAGE = "HEIC photos can’t be uploaded. Please choose a JPG or PNG. On iPhone, go to Settings → Camera → Formats and pick “Most Compatible,” or take a screenshot of the photo and upload that.";
@@ -1171,11 +1221,18 @@
     root.innerHTML = header() + `<main>
       ${!account && state.booting ? "" : !account ? card("Sign in", `<p class="sub">Sign in with your provided email address. A “Sign in with Microsoft” screen is to be expected.</p>${C.clientId ? button("signin", "Sign in with Microsoft") : empty("Live sign-in is being configured.")}${state.message ? `<p role="status">${esc(state.message)}</p>` : ""}`) :
         `${state.message ? `<div class="banner" role="status">${esc(state.message)}</div>` : ""}${state.site && !state.loading && state.view === "today" ? notifications() : ""}${state.loading ? "" : !state.site ? empty("The connection is not ready. Pull down to refresh.") : (views[state.view] || today)()}`}
-      </main>${account && !wide ? tabBar() : ""}`;
+      ${account ? timingPanel() : ""}</main>${account && !wide ? tabBar() : ""}`;
     if (typeof document.querySelector === "function") { headerPhoto(); hydratePhotos(); document.body?.classList.toggle("signed-out", !account); }
     if (account) { try { localStorage.setItem("rci-marriage-view", JSON.stringify({ view: state.view, coupleId: state.coupleId || null })); } catch {} }
   }
   window.renderLive = render;
+  // Load timings (when turned on): the newest first, slow ones marked.
+  function timingPanel() {
+    if (!timingOn()) return "";
+    const rows = timings.map(t => `<tr${t.ms > 2000 ? ' style="color:var(--fig);font-weight:700"' : ""}><td>${esc(t.at)}</td><td>${esc(t.what)}</td><td style="text-align:right">${t.tokenMs}</td><td style="text-align:right">${t.ms}</td><td>${esc(String(t.status))}</td></tr>`).join("");
+    return card("Load timings (ms)", rows ? `<div style="overflow-x:auto"><table class="tbl" style="font-size:12px"><thead><tr><th>Time</th><th>What</th><th>Sign-in</th><th>Total</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="sub" style="margin:0">Take a screenshot of this to share. Turn it off from Profile.</p>` : empty("Open a few pages to collect timings."));
+  }
   // Pull down at the top of any page to refresh (same as RCI Security).
   if (typeof document.createElement === "function" && typeof addEventListener === "function") (function () {
     const ind = document.createElement("div"); ind.id = "ptr"; ind.innerHTML = "<span>↓ Pull to refresh</span>";
@@ -1210,6 +1267,10 @@
       return;
     },
     "signin": async target => { await auth.loginRedirect({ scopes, redirectUri: C.redirectUri }); },
+    "timing-toggle": async target => {
+      try { if (timingOn()) localStorage.removeItem(timingKey); else localStorage.setItem(timingKey, "1"); } catch { /* Storage unavailable. */ }
+      timings.length = 0; render();
+    },
     "push-on": async target => { await changePush(true); },
     "push-off": async target => {
       await changePush(false);

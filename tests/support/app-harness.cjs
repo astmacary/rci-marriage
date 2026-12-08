@@ -36,7 +36,7 @@ async function openApp(server, user, config) {
     },
     localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k) },
     Date: clockedDate(server.clock), Intl, URL, URLSearchParams, AbortController, AbortSignal, Response, TextEncoder, TextDecoder,
-    crypto: globalThis.crypto, btoa, atob, setTimeout, clearTimeout, confirm: () => true, prompt: () => "",
+    crypto: globalThis.crypto, performance, btoa, atob, setTimeout, clearTimeout, confirm: () => true, prompt: () => "",
     msal: { PublicClientApplication: Msal },
     FormData: class { constructor(form) { return form.values; } },
     fetch: (url, options) => server.fetch(url, options, "user:" + user.oid)

@@ -101,6 +101,8 @@ async function accountName(objectId, accessToken) {
   return upn;
 }
 
+const REPAIR_VERSION = 1;
+
 async function run(log = console.log) {
   const { RCI_ONBOARDING_CLIENT_ID, RCI_ONBOARDING_SITE, RCI_ONBOARDING_LEADER_IDS, RCI_ONBOARDING_ENABLED } = process.env;
   // "true": set up queued couples. "probe": check access only. "repair": re-apply couple access for every
@@ -120,6 +122,13 @@ async function run(log = console.log) {
   const requests = await sp.all(queue + "/items?$select=Id,Title,AppData,AuthorId&$top=200");
   const pending = requests.filter(row => leaders.has(Number(row.AuthorId)) && ["queued", "processing"].includes(parse(row.AppData).status)).slice(0, 5);
   if (!pending.length && RCI_ONBOARDING_ENABLED === "true") return;
+  // Repair runs once. It leaves a marker in the Couple Onboarding list; later runs in repair mode do nothing.
+  // To repair again (for a future access change), raise REPAIR_VERSION.
+  const repairMarker = "repair-complete:v" + REPAIR_VERSION;
+  if (RCI_ONBOARDING_ENABLED === "repair" && requests.some(row => row.Title === repairMarker)) {
+    log("Couple access repair already ran. Set RCI_ONBOARDING_ENABLED back to true.");
+    return;
+  }
   const graphToken = await token(graphOrigin, RCI_ONBOARDING_CLIENT_ID);
   const owner = number((await sp.call("web/associatedownergroup?$select=Id")).Id);
   const roles = Object.fromEntries((await sp.all("web/roledefinitions?$select=Id,Name")).map(row => [row.Name, number(row.Id)]));
@@ -207,6 +216,7 @@ async function run(log = console.log) {
       await coupleAccess(principals, rosterPath);
       repaired++;
     }
+    await sp.call(queue + "/items", { Title: repairMarker, AppData: JSON.stringify({ version: 1, kind: "repair-complete", repaired, skipped }) });
     log("Re-applied couple access for " + repaired + " couples.");
     if (skipped) log("Skipped " + skipped + " couples with accounts missing from the Microsoft directory.");
     return;
