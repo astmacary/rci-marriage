@@ -146,12 +146,17 @@
   const base = key => `sites/${state.site.id}/lists/${state.lists[key]}`;
   async function rows(key) {
     if (!state.lists[key]) throw new Error("List is not configured");
-    return pages(`${base(key)}/items?$expand=fields&$top=200`);
+    // 999 per page (Graph's largest), so a big list such as Monthly Content arrives in one round, not several.
+    return pages(`${base(key)}/items?$expand=fields&$top=999`);
   }
   async function load(key) {
     delete state.errors[key];
     try { state.rows[key] = await rows(key); }
-    catch (error) { state.rows[key] = []; state.errors[key] = notice(error); }
+    catch (error) {
+      state.rows[key] = []; state.errors[key] = notice(error);
+      // A remembered list ID that no longer works: forget the saved IDs so the next start looks them up again.
+      if (error.status === 404) try { localStorage.removeItem("rci-marriage:lists:" + oid()); } catch { /* Storage unavailable. */ }
+    }
     if (key === "content") state.content = state.rows.content.map(item => ({ item, app: D.parse(item), data: D.read("content", item) }));
   }
   // Monthly Content, parsed once per load: app = raw AppData, data = named columns with AppData fallback.
@@ -235,6 +240,13 @@
     const lists = await pages(`sites/${state.site.id}/lists?$select=id,displayName`);
     for (const [key, name] of Object.entries(C.lists)) state.lists[key] = lists.find(list => list.displayName === name)?.id;
     state.listsCheckedAt = Date.now();
+    try { localStorage.setItem(listsKey(), JSON.stringify({ site: state.site.id, lists: state.lists })); } catch { /* Storage unavailable. */ }
+  }
+  // The site and list IDs are remembered per person, so the app can start loading data at once.
+  // They're checked again in the background on every start.
+  const listsKey = () => "rci-marriage:lists:" + oid();
+  function rememberedLists() {
+    try { const saved = JSON.parse(localStorage.getItem(listsKey()) || "null"); return saved?.site && saved.lists ? saved : null; } catch { return null; }
   }
   async function loadView() {
     state.loading = true; render();
@@ -243,8 +255,14 @@
       // Leader screens only for leaders; a saved screen from someone else's role falls back to Home.
       if (state.view === "leaders" && !isLeader()) state.view = "today";
       if (!state.site) {
-        state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
-        await findLists();
+        const saved = rememberedLists();
+        if (saved) {
+          state.site = { id: saved.site }; Object.assign(state.lists, saved.lists);
+          findLists().catch(() => null);
+        } else {
+          state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
+          await findLists();
+        }
       }
       let needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
         : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
@@ -266,10 +284,13 @@
       // so look the lists up again when this screen needs one the app hasn't seen yet.
       if (needed.some(key => C.lists[key] && !state.lists[key]) && Date.now() - (state.listsCheckedAt || 0) > 30000) await findLists();
       const tasks = needed.map(load);
+      // The journal needs only the roster, so it starts as soon as the roster arrives.
+      const journalViews = ["today", "checkin", "journal", "orchard", "branch"];
+      if (journalViews.includes(state.view)) tasks.push((needed.includes("couples") ? tasks[needed.indexOf("couples")] : Promise.resolve()).then(loadJournal));
       if (state.view === "leaders" && state.lists.onboarding) tasks.push(load("onboarding"));
       await Promise.all(tasks);
       if (["leaders", "grow"].includes(state.view)) loadLeaderVideos();
-      if (["today", "checkin", "journal", "orchard", "branch"].includes(state.view)) await loadJournal();
+
     } catch (error) { state.message = notice(error); }
     timed(`Whole page: ${viewName}`, viewStarted, 0, "done");
     state.loading = false; render();

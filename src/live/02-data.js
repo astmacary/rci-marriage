@@ -58,12 +58,17 @@
   const base = key => `sites/${state.site.id}/lists/${state.lists[key]}`;
   async function rows(key) {
     if (!state.lists[key]) throw new Error("List is not configured");
-    return pages(`${base(key)}/items?$expand=fields&$top=200`);
+    // 999 per page (Graph's largest), so a big list such as Monthly Content arrives in one round, not several.
+    return pages(`${base(key)}/items?$expand=fields&$top=999`);
   }
   async function load(key) {
     delete state.errors[key];
     try { state.rows[key] = await rows(key); }
-    catch (error) { state.rows[key] = []; state.errors[key] = notice(error); }
+    catch (error) {
+      state.rows[key] = []; state.errors[key] = notice(error);
+      // A remembered list ID that no longer works: forget the saved IDs so the next start looks them up again.
+      if (error.status === 404) try { localStorage.removeItem("rci-marriage:lists:" + oid()); } catch { /* Storage unavailable. */ }
+    }
     if (key === "content") state.content = state.rows.content.map(item => ({ item, app: D.parse(item), data: D.read("content", item) }));
   }
   // Monthly Content, parsed once per load: app = raw AppData, data = named columns with AppData fallback.
