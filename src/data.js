@@ -125,11 +125,33 @@
       spouse1: str(f.Spouse1Answer), spouse2: str(f.Spouse2Answer) };
   }).filter(Boolean).sort((a, b) => b.date.localeCompare(a.date) || Number(b.id) - Number(a.id));
   // Which side of a shared item belongs to the signed-in spouse.
+  // Uses the Spouse 1/Spouse 2 email columns by position, so a blank Spouse 1 email can't shift spouse 2 into slot 1.
   const side = (couple, email) => {
+    const e = String(email || "").toLowerCase();
+    if (!e) return "";
+    if (String(couple?.email1 || "").toLowerCase() === e) return "spouse1";
+    if (String(couple?.email2 || "").toLowerCase() === e) return "spouse2";
+    if (couple?.email1 || couple?.email2) return "";
     const emails = (couple?.memberEmails || []).map(v => String(v).toLowerCase());
-    const i = emails.indexOf(String(email || "").toLowerCase());
+    const i = emails.indexOf(e);
     return i === 1 ? "spouse2" : i === 0 ? "spouse1" : "";
   };
+  // True when a yearly date (birthday or anniversary, YYYY-MM-DD) falls on day; Feb 29 dates show on Feb 28 in other years.
+  const sameYearlyDay = (date, day) => {
+    if (!date || !day) return false;
+    const md = String(date).slice(5), dmd = String(day).slice(5), year = Number(String(day).slice(0, 4));
+    if (md === dmd) return true;
+    const leap = new Date(Date.UTC(year, 1, 29)).getUTCMonth() === 1;
+    return md === "02-29" && dmd === "02-28" && !leap;
+  };
+  // Journal notes, each its own item in the couple's journal folder. Skips the folder and other couples' notes.
+  const notes = (items, couple) => (items || []).map(item => {
+    if (!String(item?.fields?.Title || "").startsWith("note:")) return null;
+    if (couple?.journalItemId && str(item.id) === str(couple.journalItemId)) return null;
+    const data = parse(item);
+    if (data.kind !== "journal-entry" || (data.coupleKey && couple?.coupleKey && str(data.coupleKey) !== str(couple.coupleKey))) return null;
+    return { id: str(data.id || item.id), itemId: str(item.id), date: str(data.date), text: str(data.text) };
+  }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
   const monthlyRelease = month => {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return NaN;
     const [year, number] = month.split("-").map(Number);
@@ -139,7 +161,7 @@
     }).formatToParts(last).find(part => part.type === "timeZoneName").value.slice(3);
     return Date.parse(last.toISOString().slice(0, 10) + "T23:59:00" + offset);
   };
-  const api = { season, seasonDates, fruit, pushApi, photoRaw, assetPath, monthlyRelease, ministryDay, weekStart, goals, events, instant, shared, side, parse, own, escape, safeLink, validate, read, columns, toDate, fromDate };
+  const api = { notes, sameYearlyDay, season, seasonDates, fruit, pushApi, photoRaw, assetPath, monthlyRelease, ministryDay, weekStart, goals, events, instant, shared, side, parse, own, escape, safeLink, validate, read, columns, toDate, fromDate };
   root.RCIData = api;
   if (typeof module !== "undefined") module.exports = api;
 })(typeof window === "undefined" ? globalThis : window);

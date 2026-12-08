@@ -119,7 +119,7 @@ async function run(log = console.log) {
         Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(etag ? { "If-Match": etag } : {})
       }, body: body && JSON.stringify(body)
     });
-    if (!response.ok) throw new Error(`Graph ${method} failed (${response.status})`);
+    if (!response.ok) { const error = new Error(`Graph ${method} failed (${response.status})`); error.status = response.status; throw error; }
     return response.status === 204 ? null : response.json();
   }
   async function pages(path) {
@@ -161,25 +161,36 @@ async function run(log = console.log) {
   let noteErrors = 0;
   const sealedRecipients = new Map();
   const coupleById = new Map(couples.map(couple => [couple.id, couple.data]));
-  for (const [coupleId, journal] of result.journals) {
-    if (!journal.folder) continue;
+  let journalErrors = 0;
+  // Writes Orchard months and released sealed notes into one couple's journal folder.
+  // Returns the notes now released. Retries once if the couple saved to the folder at the same moment.
+  async function updateJournalFolder(journal) {
     const target = `${path("Couple Journal")}/${journal.folder}`;
-    const item = await request(target + "?$expand=fields");
-    const old = parse(item);
-    const pilotMonths = [...new Set([...(old.pilotMonths || []), ...journal.months])].sort();
-    const releasedNotes = [...(old.releasedNotes || [])];
-    for (const note of journal.notes.values()) {
-      if (releasedNotes.some(saved => saved.month === note.month && saved.memberId === note.memberId)) continue;
-      try {
-        releasedNotes.push({ season, month: note.month, memberId: note.memberId, author: note.author, text: decryptNote(note.data, RCI_SEALED_PRIVATE_KEY) });
-      } catch { noteErrors++; }
-    }
-    if (JSON.stringify(old.pilotMonths || []) !== JSON.stringify(pilotMonths) ||
-        JSON.stringify(old.releasedNotes || []) !== JSON.stringify(releasedNotes)) {
+    for (let attempt = 0; ; attempt++) {
+      const item = await request(target + "?$expand=fields");
+      const old = parse(item);
+      const pilotMonths = [...new Set([...(old.pilotMonths || []), ...journal.months])].sort();
+      const releasedNotes = [...(old.releasedNotes || [])];
+      for (const note of journal.notes.values()) {
+        if (releasedNotes.some(saved => saved.month === note.month && saved.memberId === note.memberId)) continue;
+        try {
+          releasedNotes.push({ season, month: note.month, memberId: note.memberId, author: note.author, text: decryptNote(note.data, RCI_SEALED_PRIVATE_KEY) });
+        } catch { noteErrors++; }
+      }
+      if (JSON.stringify(old.pilotMonths || []) === JSON.stringify(pilotMonths) &&
+          JSON.stringify(old.releasedNotes || []) === JSON.stringify(releasedNotes)) return releasedNotes;
       const AppData = JSON.stringify({ ...old, version: 1, pilotMonths, releasedNotes });
       if (!item.eTag || AppData.length > 60000) throw new Error("Journal missing eTag or at capacity");
-      await request(target + "/fields", "PATCH", { AppData }, item.eTag);
+      try { await request(target + "/fields", "PATCH", { AppData }, item.eTag); return releasedNotes; }
+      catch (error) { if (error.status !== 412 || attempt > 0) throw error; }
     }
+  }
+  for (const [coupleId, journal] of result.journals) {
+    if (!journal.folder) continue;
+    let releasedNotes;
+    // One couple's problem (a full journal, a conflicting save) must not stop the run for everyone else.
+    try { releasedNotes = await updateJournalFolder(journal); }
+    catch { journalErrors++; continue; }
     for (const note of releasedNotes) {
       const release = monthlyRelease(note.month);
       if (note.season !== season || !Number.isFinite(release) || now < release || now >= release + 86400000) continue;
@@ -219,7 +230,8 @@ async function run(log = console.log) {
     }
     await notifyOnce("sunday-check-in", `sunday:${date}`, recipients);
   }
-  if (noteErrors) throw new Error(`${noteErrors} sealed notes could not be released`);
+  if (journalErrors) log(`${journalErrors} couple journals could not be updated this run; they will be retried.`);
+  if (noteErrors || journalErrors) throw new Error(`${noteErrors} sealed notes could not be released; ${journalErrors} journals could not be updated`);
 }
 
 if (require.main === module) run().catch(error => {
