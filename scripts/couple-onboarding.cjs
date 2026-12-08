@@ -91,6 +91,9 @@ async function directoryAccount(person, accessToken) {
 async function run(log = console.log) {
   const { RCI_ONBOARDING_CLIENT_ID, RCI_ONBOARDING_SITE, RCI_ONBOARDING_LEADER_IDS, RCI_ONBOARDING_ENABLED } = process.env;
   if (!["true", "probe"].includes(RCI_ONBOARDING_ENABLED)) return;
+  if (!RCI_ONBOARDING_SITE) throw new Error("Set RCI_ONBOARDING_SITE");
+  if (!RCI_ONBOARDING_LEADER_IDS) throw new Error("Set RCI_ONBOARDING_LEADER_IDS");
+  if (!RCI_ONBOARDING_CLIENT_ID) throw new Error("Set RCI_ONBOARDING_CLIENT_ID");
   const site = new URL(RCI_ONBOARDING_SITE);
   if (site.protocol !== "https:" || !/^[a-z0-9-]+\.sharepoint\.com$/i.test(site.hostname) ||
       site.port || site.username || site.password || site.search || site.hash || site.pathname !== "/sites/RCIMarriage")

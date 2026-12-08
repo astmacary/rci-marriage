@@ -206,7 +206,7 @@
       const needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
         : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
         : state.view === "checkin" ? ["checkins", "couples"]
-        : state.view === "journal" ? ["couples"]
+        : state.view === "journal" ? ["couples", "content", "pilotIntake"]
         : state.view === "orchard" ? ["couples", "content", "pilotIntake"]
         : state.view === "branch" ? ["couples", "messages"]
         : state.view === "couple" ? ["couples"]
@@ -398,7 +398,7 @@
     const T = (title, below = "", seg = "") => `<header class="head"><h1>${title}</h1>${below ? `<div class="eyebrow" style="font-weight:400">${below}</div>` : ""}${seg}</header>`;
     const H = (eyebrow, title, top = "") => top ? `<header class="head">${top}<h1 style="margin-top:6px">${title}</h1>${eyebrow ? `<div class="eyebrow" style="font-weight:400">${eyebrow}</div>` : ""}</header>` : `<header class="head">${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}<h1>${title}</h1></header>`;
     if (!state.account) return T("Welcome");
-    if (v === "today") { const n = firstName(); return T(`Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}${n ? ", " + n : ""}`, `${fmt({ weekday: "long", month: "long", day: "numeric" })} · Week ${weekIndex() + 1} of 4`); }
+    if (v === "today") { const n = firstName(); const hr = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date())); return T(`Good ${hr < 12 ? "morning" : hr < 17 ? "afternoon" : "evening"}${n ? ", " + n : ""}`, `${fmt({ weekday: "long", month: "long", day: "numeric" })} · Week ${weekIndex() + 1} of 4`); }
     if (v === "calendar") { const p = Object.values(monthPrompts()), c = p.filter(x => x.type === "Check-in").length; return H(`${esc(f[2])} · ${p.length - c} prompts · ${c} check-ins`, `${esc(f[0])} · ${esc(f[1])}`); }
     if (v === "checkin") return T("Sunday Check In", `Your responses will be shared with ${spouseFirst() ? esc(spouseFirst()) : "your spouse"}.`, usSeg("checkin"));
     if (v === "orchard") return T("Our Orchard", "Fills in automatically month by month.", usSeg("orchard"));
@@ -430,7 +430,7 @@
       ${revealed ? pair(revealed) : answered ? `<div class="lock">Your answer is locked in. Your spouse’s answer unlocks once they reply. Refresh to check.</div>`
         : `<form data-form="answer" style="display:flex;flex-direction:column;gap:10px"><input type="hidden" name="promptId" value="${esc(prompt.item.id)}"><label for="live-answer" class="sub" style="font-size:13px;font-weight:400">Only you can see this until your spouse answers too.</label><textarea id="live-answer" name="answer" maxlength="12000" required rows="4" placeholder="Type your answer…"></textarea><button class="btn" type="submit">Answer privately</button><p role="status" class="form-status sub" style="margin:0"></p></form>`}
       ${revealed ? `<p class="sub">Take 5 minutes to talk about what you each wrote. No fixing, just listening.</p>` : ""}</section>`;
-    const challenge = content.find(({data}) => data.kind === "challenge");
+    const challenge = content.find(({data}) => data.kind === "challenge" && String(data.date || "").startsWith(day().slice(0, 7) + "-"));
     const challengeCard = challenge ? `<button type="button" class="card" data-view="grow" style="text-align:left;cursor:pointer;font:inherit;color:var(--ink)">${label("This week’s challenge · " + STEPS[w])}<span style="font-size:16px;font-weight:700">${esc(challenge.item.fields.Title)}</span><span class="sub">${esc(challenge.data.text)}</span></button>` : "";
     if (state.errors.answers) promptCard = panel("Reveal Together", empty(state.errors.answers));
     return hero + promptCard + challengeCard + `<div class="grid2">${tile("checkin", "Sunday check-in", "This week", "2 minutes")}${tile("gather", "Gatherings", "Retreat &amp; Harvest", "RSVP")}</div>`
@@ -595,14 +595,15 @@
       </form>`
       + panel("Our Check-In History", sharedList("check-in", 8, "Check-ins you and your spouse save will appear here."));
   }
+  const entryDate = value => { const t = Date.parse(value); return Number.isFinite(t) ? longDate(day(new Date(t))) : String(value || ""); };
   function journal() {
     if (state.errors.couples || state.errors.reveals) return card("Our Journal", empty(state.errors.reveals || state.errors.couples));
     if (!state.journal) return card("Our Journal", empty("Your couple profile has not been linked to its private journal folder yet. Ask a ministry administrator to finish setup."));
     const savedEntries = D.parse(state.journal).entries;
     const entries = Array.isArray(savedEntries) ? savedEntries : [];
     return card("Our shared journal", `<p class="sub">Notes added here are only visible to the two of you.</p>
-      ${entries.map(entry=>`<article style="border-top:1px solid var(--line)"><p class="sub">${esc(entry.date)}</p><p style="white-space:pre-wrap">${esc(entry.text)}</p></article>`).join("")}
-      <form data-form="journal"><textarea id="journal-note" aria-label="Write a note to each other" placeholder="Write a note to each other…" name="text" maxlength="6000" rows="4" required></textarea><button class="btn" type="submit">Save to our journal</button><p role="status" class="form-status"></p></form>`) + card("All our reveals", sharedList("reveal", 400, "No reveals yet."));
+      ${entries.map(entry=>`<article style="border-top:1px solid var(--line)"><p class="sub">${esc(entryDate(entry.date))}</p><p style="white-space:pre-wrap">${esc(entry.text)}</p></article>`).join("")}
+      <form data-form="journal"><textarea id="journal-note" aria-label="Write a note to each other" placeholder="Write a note to each other…" name="text" maxlength="6000" rows="4" required></textarea><button class="btn" type="submit">Save to our journal</button><p role="status" class="form-status"></p></form>`) + sealed() + card("All our reveals", sharedList("reveal", 400, "No reveals yet."));
   }
   function pilotJournal() {
     const issue = state.errors.couples || state.errors.reveals;
@@ -626,8 +627,10 @@
         <button class="btn" type="submit">Save goal</button><p class="form-status" role="status"></p></form>`);
     }).join("");
     const released = Array.isArray(data.releasedNotes) ? data.releasedNotes : [];
-    const notes = released.map(note => `<article><h3>${esc(note.author)} · ${esc(note.month)}</h3><p style="white-space:pre-wrap">${esc(note.text)}</p></article>`).join("");
-    return orchard;
+    const monthName = ym => { const m = Number(String(ym).slice(5, 7)); return FRUIT[m - 1] ? `${FRUIT[m - 1][0]} ${String(ym).slice(0, 4)}` : String(ym); };
+    const notes = released.map(note => `<article style="border-top:1px solid var(--line);padding-top:10px"><p class="sub" style="margin:0 0 4px">${esc(note.author)} · ${esc(monthName(note.month))}</p><p style="white-space:pre-wrap;margin:0">${esc(note.text)}</p></article>`).join("");
+    return orchard + `<h2 class="label" style="margin:4px 0 0;color:var(--muted)">Our Union Goals</h2>` + goals
+      + card("Sealed notes", notes || empty("Sealed notes appear here after they’re released at the end of each month."));
   }
   function sealed() {
     const config = (state.rows.content || []).map(D.parse).find(row => row.kind === "sealed-release" && row.season === "2027");
@@ -635,7 +638,7 @@
     const month = day().slice(0, 7);
     const releaseAt = D.monthlyRelease(month);
     const saved = own("pilotIntake").some(item => item.fields?.Title === `sealed:${month}`);
-    if (saved) return card("Sealed note", empty("Your note is sealed. Open Our Orchard to see it after release."));
+    if (saved) return card("Sealed note", empty("Your note is sealed. It will appear in Our Orchard after it’s released at the end of the month."));
     if (day() < "2027-01-29") return card("Sealed note", empty("Opens January 29, 2027."));
     if (!config?.publicKey || !Number.isFinite(releaseAt)) return card("Sealed note", empty("The ministry is preparing the release."));
     if (Date.now() >= releaseAt) return card("Sealed note", empty("The submission window has closed."));
@@ -672,7 +675,7 @@
       ? `<label for="ga-scope">Who can see it</label><select id="ga-scope" name="scope"><option value="">Everyone</option>${branches.map(b => `<option value="${esc(b)}" ${gathering?.branch?.toLowerCase() === b.toLowerCase() ? "selected" : ""}>${esc(b)} Branch only</option>`).join("")}</select>`
       : `<input type="hidden" name="scope" value="${esc(myBranchName())}"><p class="sub" style="margin:0">Only the ${esc(myBranchName())} Branch will see this date.</p>`;
     const opener = editing ? `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>` : `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 13v6M9 16h6"/></svg>`;
-    return `<details class="cal-add style="gap:10px"${state.gaOpen ? " open" : ""}><summary class="iconbtn" aria-label="${editing ? "Edit gathering date" : "Add a date"}" title="${editing ? "Edit gathering date" : "Add a date"}" style="list-style:none;box-sizing:border-box;width:40px;height:40px;min-width:40px;padding:0;border-radius:50%;font-size:14px">${opener}</summary>
+    return `<details class="cal-add" style="gap:10px"${state.gaOpen ? " open" : ""}><summary class="iconbtn" aria-label="${editing ? "Edit gathering date" : "Add a date"}" title="${editing ? "Edit gathering date" : "Add a date"}" style="list-style:none;box-sizing:border-box;width:40px;height:40px;min-width:40px;padding:0;border-radius:50%;font-size:14px">${opener}</summary>
       <form data-form="${editing ? "gathering-edit" : "gathering-add"}" data-id="${editing ? esc(gathering.itemId) : ""}" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
         <label for="ga-title">Name</label><input id="ga-title" name="title" required maxlength="120" placeholder="e.g. Branch dinner" value="${esc(gathering?.text || "")}">
         <div class="grid2"><div><label for="ga-date">Date</label><input id="ga-date" name="date" type="date" required value="${esc(gathering?.date || sel)}"></div>
@@ -685,8 +688,6 @@
         <div class="row" style="justify-content:flex-start;gap:8px"><button class="btn" type="submit">${editing ? "Save changes" : "Add to calendar"}</button>${editing ? '<button class="btn ghost" type="button" data-live="gathering-cancel">Cancel</button>' : ""}</div><p class="form-status sub" role="status"></p></form></details>`;
   }
   function gather() {
-    // When a leader opens Gatherings, make sure every mentor couple can add their Branch's dates (once per visit, quietly).
-    if (isLeader() && !state.mentorSync) { state.mentorSync = true; (async () => { for (const c of allCouples().filter(isMentor)) await mentorAccess(c, true).catch(e => console.warn("Mentor access", e)); })(); }
     if (state.errors.content || state.errors.pilotIntake) return card("Gather", empty(state.errors.content || state.errors.pilotIntake));
     const list = gatherings(), t = day();
     const people = (state.rows.couples || []).map(item => D.read("couples", item)).filter(c => c.kind === "couple" && c.active !== false);
@@ -741,7 +742,7 @@
         if (userEmail) {
           // Another person's Microsoft profile photo, used when they haven't uploaded one in the app.
           const { accessToken } = await auth.acquireTokenSilent({ scopes: ["User.ReadBasic.All"], account: state.account });
-          const r = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(userEmail)}/photo/$value`, { headers: { Authorization: `Bearer ${accessToken}` } });
+          const r = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(userEmail)}/photo/$value`, { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15000) });
           if (!r.ok) return null;
           return URL.createObjectURL(await r.blob());
         }
@@ -878,11 +879,17 @@
     return /^image\/hei[cf](-sequence)?$/.test(type) || /\.hei[cf]$/.test(name);
   }
   async function resizeImage(file, max = 800) {
-    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(photoError("We couldn’t read that photo. Please choose a JPG or PNG photo and try again.")); i.src = URL.createObjectURL(file); });
-    const k = Math.min(1, max / Math.max(img.width, img.height));
-    const cv = document.createElement("canvas"); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
-    cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
-    return new Promise(r => cv.toBlob(r, "image/jpeg", 0.86));
+    const unreadable = "We couldn’t read that photo. Please choose a JPG or PNG photo and try again.";
+    const src = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(photoError(unreadable)); i.src = src; });
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const cv = document.createElement("canvas"); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.86));
+      if (!blob) throw photoError(unreadable);
+      return blob;
+    } finally { URL.revokeObjectURL(src); }
   }
   async function updateCouple(fields) {
     const c = profile(); if (!c?.itemId) throw new Error("No couple profile");
@@ -960,7 +967,7 @@
     const clean = key => String(values.get(key) || "").trim();
     const coupleName = clean("coupleName");
     const spouses = ["husband", "wife"].map(key => ({ name: clean(key + "Name"), email: clean(key + "Email").toLowerCase() }));
-    if (!coupleName || coupleName.length > 120 || /[\/:*?"<>|#%\u0000-\u001f]/.test(coupleName) || /[. ]$/.test(coupleName))
+    if (!coupleName || coupleName.length > 120 || /[\\/:*?"<>|#%\u0000-\u001f]/.test(coupleName) || /[. ]$/.test(coupleName))
       throw new Error("Enter a couple name without folder punctuation or a trailing period.");
     if (spouses.some(spouse => !spouse.name || spouse.name.length > 120 || spouse.email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(spouse.email)) || spouses[0].email === spouses[1].email)
       throw new Error("Enter a full name and a different Microsoft sign-in email for each spouse.");
@@ -1201,7 +1208,7 @@
       if (target.dataset.live === "push-off") await changePush(false);
       if (target.dataset.live === "signout") {
         if (push.busy) return;
-        await changePush(false);
+        try { await changePush(false); } catch { /* Signing out still goes ahead if this device can't be unsubscribed. */ }
         controller.abort(); controller = new AbortController(); const account = state.account;
         state.account = null; state.rows = {}; state.journal = null; state.shared = []; state.site = null; render();
         await auth.logoutRedirect({ account, postLogoutRedirectUri: C.redirectUri });
@@ -1272,7 +1279,8 @@
         const n = mySide() === "spouse2" ? "2" : "1";
         await updateCouple({ [`Spouse${n}Phone`]: phone || null, [`Spouse${n}Birthday`]: bday ? D.toDate(bday) : null, AnniversaryDate: anniv ? D.toDate(anniv) : null,
           PreferredContact: ["Text", "Call", "Email"].includes(contact) ? contact : null,
-          ...(state.profileEdit = false, {}), PreferredGathering: ["In person", "Virtual"].includes(gathering) ? gathering : null });
+          PreferredGathering: ["In person", "Virtual"].includes(gathering) ? gathering : null });
+        state.profileEdit = false;
       }
       if (form.dataset.form === "goal") {
         const goal = D.goals.find(item => item.key === values.get("goal"));
@@ -1322,7 +1330,12 @@
         await updateJournal({ entries });
       }
       state.message = ["branch-message", "branch-reply", "gathering-add"].includes(form.dataset.form) ? "" : "Saved to SharePoint."; render();
-    } catch (error) { status.textContent = notice(error); submit.disabled = false; }
+    } catch (error) {
+      // Show our own plain-language messages; fall back to the generic connection notice for Microsoft/network errors.
+      const own = !error.status && error.name === "Error" && error.message;
+      if (status) status.textContent = own ? error.message : notice(error);
+      submit.disabled = false;
+    }
   });
   state.booting = !!C.clientId; render();
   if (!C.clientId) return;
