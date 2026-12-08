@@ -68,8 +68,15 @@
       const m = allCouples().find(x => x.itemId === sel?.value);
       if (!c) return;
       target.disabled = true;
+      const previous = mentorOf(c);
       await updateCouple(m ? { MentorCouple: emailsOf(m).join(";"), ...(m.branch ? { Branch: m.branch } : {}) } : { MentorCouple: null }, c);
-      state.message = m ? `Assigned to ${pairNameOf(m)}.` : "Mentor assignment removed."; render();
+      state.message = m ? `Assigned to ${pairNameOf(m)}.` : "Mentor assignment removed.";
+      // Only the assigned mentor couple can see this couple's phones and emails.
+      try {
+        if (previous && previous.itemId !== m?.itemId) await contactAccess(c, previous, false);
+        if (m && previous?.itemId !== m.itemId) await contactAccess(c, m, true);
+      } catch (error) { state.message += " Their mentor couple’s access to contact details couldn’t be updated: " + (error.message || notice(error)); }
+      render();
     },
     "react": async target => {
       const b = String(target.dataset.branch || ""), kind = target.dataset.kind, id = String(target.dataset.id || "").replace(/\D/g, "");
@@ -93,7 +100,8 @@
     "mentor-request": async target => {
       const c = profile(); if (!c) throw new Error("No couple profile");
       target.disabled = true;
-      await graph(`${base("mentorRequests")}/items`, { method: "POST", body: JSON.stringify({ fields: { Title: "Mentor request", CoupleKey: String(c.coupleKey || ""), Branch: String(c.branch || ""), Status: "New" } }) });
+      // Saved privately; the pilot sync passes it on to the mentor couple and leaders.
+      await save("pilotIntake", `mentor-request:${day()}`, { version: 1, kind: "mentor-request", date: day() });
       state.mentorSent = true; render();
     },
     "signout": async target => {

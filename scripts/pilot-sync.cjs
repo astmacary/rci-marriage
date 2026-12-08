@@ -101,6 +101,36 @@ async function sendMarriageNotifications(kind, eventId, recipients) {
   }
 }
 
+// What couples may see about each other: names, Branch, mentor couple, photos, birthdays and anniversary.
+// Never phones, emails or contact preferences; those stay on each couple's private roster row.
+function directoryEntries(couples) {
+  const active = couples.filter(couple => couple.data.kind === "couple" && couple.data.active !== false);
+  const emailsOf = couple => (couple.data.memberEmails || []).map(lower);
+  return active.map(({ id, data }) => {
+    const wanted = lower(data.mentorCouple).split(/[;,\s]+/).filter(Boolean);
+    const mentor = wanted.length ? active.find(other => other.id !== id && emailsOf(other).some(email => wanted.includes(email))) : null;
+    return { version: 1, kind: "couple", active: true, itemId: String(id), coupleKey: String(data.coupleKey || id),
+      spouse1Name: data.spouse1Name || "", spouse2Name: data.spouse2Name || "", branch: data.branch || "",
+      isMentor: !!data.isMentor, mentorItemId: mentor ? String(mentor.id) : "",
+      photo1: data.photo1 || "", photo2: data.photo2 || "", couplePhoto: data.couplePhoto || "",
+      birthday1: data.birthday1 || "", birthday2: data.birthday2 || "", anniversary: data.anniversary || "",
+      members: (data.members || []).map(member => ({ objectId: lower(member.objectId) })) };
+  });
+}
+
+// Couples ask for their mentor couple in their private Pilot Intake; pass each request on to Mentor Requests,
+// which only mentor couples and leaders can read. Each request is forwarded once.
+async function forwardMentorRequests(couples, intake, existing, create) {
+  const byMember = new Map();
+  for (const couple of couples) for (const member of couple.data.members || []) byMember.set(lower(member.objectId), couple);
+  const done = new Set(existing.map(item => item.fields?.Title));
+  for (const row of intake) {
+    const couple = byMember.get(lower(row.createdBy?.user?.id));
+    if (!couple || parse(row).kind !== "mentor-request" || done.has(`request:${row.id}`)) continue;
+    await create({ Title: `request:${row.id}`, CoupleKey: String(couple.data.coupleKey || couple.id), Branch: String(couple.data.branch || ""), Status: "New" });
+  }
+}
+
 function rosterMemberIds(couple) {
   return (couple?.members || []).map(member => lower(member.objectId))
     .filter(id => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id));
@@ -158,6 +188,14 @@ async function run(log = console.log) {
   }
   await publish("Participation", participationRows, result.participation);
   await publish("RSVPs", rsvpRows, result.rsvps);
+  if (lists.some(item => item.displayName === "Couple Directory")) {
+    const directoryRows = await read("Couple Directory");
+    const entries = new Map(directoryEntries(couples).map(entry => [`couple:${entry.itemId}`, entry]));
+    await publish("Couple Directory", directoryRows, entries);
+    // Couples who left the roster (or were made inactive) leave the directory.
+    for (const item of directoryRows) if (!entries.has(item.fields?.Title)) await request(`${path("Couple Directory")}/${item.id}`, "DELETE");
+  }
+  await forwardMentorRequests(couples, intake, await read("Mentor Requests"), (fields) => request(path("Mentor Requests"), "POST", { fields }));
   let noteErrors = 0;
   const sealedRecipients = new Map();
   const coupleById = new Map(couples.map(couple => [couple.id, couple.data]));
@@ -250,4 +288,4 @@ if (require.main === module) run().catch(error => {
   console.error("Pilot sync failed:", error.message);
   process.exitCode = 1;
 });
-module.exports = { run, project, decryptNote };
+module.exports = { run, project, decryptNote, directoryEntries };

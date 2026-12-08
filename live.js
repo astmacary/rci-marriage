@@ -213,6 +213,12 @@
     } catch (error) { status.textContent = error.status === 403 ? notice(error) : "Couldn’t open the video. Refresh and try again."; }
     finally { button.disabled = false; }
   }
+  // The site's lists this person can see, by app name.
+  async function findLists() {
+    const lists = await pages(`sites/${state.site.id}/lists?$select=id,displayName`);
+    for (const [key, name] of Object.entries(C.lists)) state.lists[key] = lists.find(list => list.displayName === name)?.id;
+    state.listsCheckedAt = Date.now();
+  }
   async function loadView() {
     state.loading = true; render();
     try {
@@ -220,23 +226,27 @@
       if (state.view === "leaders" && !isLeader()) state.view = "today";
       if (!state.site) {
         state.site = await graph(`sites/${C.siteHost}:${C.sitePath}`);
-        const lists = await pages(`sites/${state.site.id}/lists?$select=id,displayName`);
-        for (const [key, name] of Object.entries(C.lists)) state.lists[key] = lists.find(list => list.displayName === name)?.id;
+        await findLists();
       }
       let needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
         : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
         : state.view === "checkin" ? ["checkins", "couples"]
         : state.view === "journal" ? ["couples", "content", "pilotIntake"]
         : state.view === "orchard" ? ["couples", "content", "pilotIntake"]
-        : state.view === "branch" ? ["couples", "messages"]
+        : state.view === "branch" ? ["couples", "messages", "pilotIntake"]
         : ["couple", "profile"].includes(state.view) ? ["couples"]
         : state.view === "grow" ? ["content", "couples", "pilotIntake"]
         : state.view === "gather" ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
       // Mentor screens: check the roster first, and skip the mentor-only lists for couples who aren't mentors.
       if (state.view === "mentor" && !isLeader()) {
-        await load("couples");
+        await Promise.all([load("couples"), state.lists.directory ? load("directory") : null]);
         if (!isMentor(myCouple())) { state.view = "profile"; needed = ["couples"]; }
       }
+      // Screens that show other couples read the Couple Directory too.
+      if (needed.includes("couples") && C.lists.directory && !isLeader()) needed = [...needed, "directory"];
+      // Access can be granted while the app is open (a couple becomes a mentor couple, the Directory is created),
+      // so look the lists up again when this screen needs one the app hasn't seen yet.
+      if (needed.some(key => C.lists[key] && !state.lists[key]) && Date.now() - (state.listsCheckedAt || 0) > 30000) await findLists();
       const tasks = needed.map(load);
       if (state.view === "leaders" && state.lists.onboarding) tasks.push(load("onboarding"));
       await Promise.all(tasks);
@@ -463,7 +473,7 @@
     if (v === "journal") return T("Our Journal", `Only visible to you and ${spouseFirst() ? esc(spouseFirst()) : "your spouse"}.`, usSeg("journal"));
     if (v === "grow") return T(`${f[1]}, Week by Week`, `${f[0]} · ${f[2]}`, usSeg("grow"));
     if (v === "branch") return T(esc(profile()?.branch ? profile().branch + " Branch" : "Branch"));
-    if (v === "couple") { const c = (state.rows.couples || []).find(item => String(item.id) === String(state.coupleId)); return T(esc(c?.fields?.Title || "Couple")); }
+    if (v === "couple") { const c = allCouples().find(x => x.itemId === String(state.coupleId)); return T(esc(c?.title || pairNameOf(c) || "Couple")); }
     if (v === "gather") return T("Gatherings &amp; Special Dates");
     if (v === "profile") return T(`<span style="display:flex;justify-content:space-between;align-items:center;gap:10px">My Profile${isMentor(myCouple()) || isLeader() ? `<button type="button" class="icon-round" data-view="mentor" aria-label="Mentor dashboard" title="Mentor dashboard" style="margin-left:auto;font-size:18px;color:var(--fig)">★</button>` : ""}${isLeader() ? `<button type="button" class="icon-round" data-view="leaders" aria-label="Leader view" title="Leader view"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7" r="3"/><circle cx="5" cy="10" r="2.2"/><circle cx="19" cy="10" r="2.2"/><path d="M7.5 20v-1.5a4.5 4.5 0 0 1 9 0V20M1.5 20v-1a3.5 3.5 0 0 1 4.6-3.3M22.5 20v-1a3.5 3.5 0 0 0-4.6-3.3"/></svg></button>` : ""}</span>`);
     if (v === "mentor") return T(`<span class="dash-title">How ${esc(myCouple()?.branch || "Your Branch")} Is Growing</span>`, `<span style="text-transform:uppercase;letter-spacing:.06em;font-weight:700;color:var(--fig)">Mentor dashboard · ${esc(fmt({ month: "long", year: "numeric" }))} · ${esc(f[1])}</span><br><em style="font-size:13px">Participation only, never what couples write.</em>`, `<button type="button" class="linkbtn" data-view="profile" style="color:var(--cream);min-height:32px">‹ Back to couple view</button>`);
@@ -731,7 +741,7 @@
   function gather() {
     if (state.errors.content || state.errors.pilotIntake) return card("Gather", empty(state.errors.content || state.errors.pilotIntake));
     const list = gatherings(), t = day();
-    const people = (state.rows.couples || []).map(item => D.read("couples", item)).filter(c => c.kind === "couple" && c.active !== false);
+    const people = allCouples();
     const first = n => String(n || "").trim().split(/\s+/)[0];
     const yearly = ymd => people.flatMap(c => [
       D.sameYearlyDay(c.birthday1, ymd) ? { kind: "birthday", text: `${first(c.spouse1Name) || "Spouse"}’s birthday` } : null,
@@ -808,13 +818,31 @@
   function myPhotoChain() { const c = profile(); return [c ? (mySide() === "spouse2" ? c.photo2 : c.photo1) : "", "me"].filter(Boolean).join("|"); }
   function myName() { const c = profile(); return (c ? (mySide() === "spouse2" ? c.spouse2Name : c.spouse1Name) : "") || state.account?.name || ""; }
   // Mentor couples are marked in each couple's AppData (isMentor); assignment uses the MentorCouple column (mentor emails).
-  const allCouples = () => (state.rows.couples || []).map(item => ({ ...D.read("couples", item), app: D.parse(item), title: item.fields?.Title || "" }))
+  // Full roster rows this person can read: every couple for leaders; for others, their own couple
+  // (and, for mentor couples, their Branch couples).
+  const rosterRows = () => (state.rows.couples || []).map(item => ({ ...D.read("couples", item), app: D.parse(item), title: item.fields?.Title || "" }))
     .filter(c => c.kind === "couple" && c.active !== false);
+  const usesDirectory = () => !isLeader() && !!state.lists.directory && !state.errors.directory;
+  // Every couple in the ministry. Leaders use the roster; everyone else uses the Couple Directory, which
+  // the pilot sync fills without phones or emails, with their own couple's full row in its place.
+  const allCouples = () => {
+    if (!usesDirectory()) return rosterRows();
+    const own = rosterRows();
+    return (state.rows.directory || []).map(item => D.parse(item)).filter(c => c.kind === "couple" && c.active !== false).map(entry => {
+      const full = own.find(c => c.itemId === entry.itemId);
+      const app = { isMentor: !!entry.isMentor, members: entry.members || [] };
+      return full ? { ...full, mentorItemId: entry.mentorItemId, app: { ...full.app, ...app } } : { ...entry, app, title: "" };
+    });
+  };
+  // Phone and email for a couple, only when this person can read their roster row (leaders, their mentor couple).
+  const contactOf = itemId => (state.rows.couples || []).map(item => D.read("couples", item)).find(c => c.itemId === String(itemId)) || null;
   const isMentor = c => !!c?.app?.isMentor;
   const isLeader = () => (C.leaderIds || []).includes(String(oid() || ""));
   const leaderCouple = (list = allCouples()) => list.find(c => (c.app?.members || []).some(m => (C.leaderIds || []).includes(String(m.objectId))));
   const emailsOf = c => (c?.memberEmails || []).map(e => String(e).toLowerCase());
-  const mentorOf = (c, list = allCouples()) => { if (isMentor(c)) { const lc = leaderCouple(list); return lc && lc.itemId !== c.itemId ? lc : null; } const want = String(c?.mentorCouple || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
+  const mentorOf = (c, list = allCouples()) => { if (isMentor(c)) { const lc = leaderCouple(list); return lc && lc.itemId !== c.itemId ? lc : null; }
+    if (c?.mentorItemId) return list.find(m => m.itemId === c.mentorItemId && m.itemId !== c.itemId) || null;
+    const want = String(c?.mentorCouple || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
     return want.length ? list.find(m => m.itemId !== c.itemId && emailsOf(m).some(e => want.includes(e))) || null : null; };
   const menteesOf = (m, list = allCouples()) => list.filter(c => c.itemId !== m.itemId && mentorOf(c, list)?.itemId === m.itemId);
   const pairNameOf = c => [c?.spouse1Name, c?.spouse2Name].map(n => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(" & ") || c?.title || "Couple";
@@ -838,25 +866,40 @@
     if (!res.ok) { const body = await res.json().catch(() => null); const e = new Error(body?.["odata.error"]?.message?.value || `SharePoint returned ${res.status}.`); e.status = res.status; throw e; }
     return res.status === 204 ? null : res.json().catch(() => null);
   }
-  async function mentorAccess(c, on) {
-    const READ = 1073741826, CONTRIBUTE = 1073741827;
-    for (const email of emailsOf(c)) {
-      const user = await sp("web/ensureuser", { method: "POST", body: JSON.stringify({ logonName: `i:0#.f|membership|${email}` }) }, "manage");
-      for (const key of ["participation", "rsvps", "mentorRequests"]) {
-        const list = `web/lists/getbytitle('${C.lists[key].replace(/'/g, "''")}')`;
-        const info = await sp(`${list}?$select=HasUniqueRoleAssignments`, {}, "manage");
-        if (!info?.HasUniqueRoleAssignments) continue; // already inherits site access
-        if (on) await sp(`${list}/roleassignments/addroleassignment(principalid=${user.Id},roledefid=${READ})`, { method: "POST" }, "manage");
-        else await sp(`${list}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${READ})`, { method: "POST" }, "manage").catch(() => null);
-      }
-      // Branch leaders can add (and remove) their Branch's dates on the Gatherings calendar.
-      const content = `web/lists/getbytitle('${C.lists.content.replace(/'/g, "''")}')`;
-      if ((await sp(`${content}?$select=HasUniqueRoleAssignments`, {}, "manage"))?.HasUniqueRoleAssignments) {
-        if (on) await sp(`${content}/roleassignments/addroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" }, "manage");
-        else await sp(`${content}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" }, "manage").catch(() => null);
-      }
-    }
+  const READ = 1073741826, CONTRIBUTE = 1073741827;
+  const listPath = key => `web/lists/getbytitle('${C.lists[key].replace(/'/g, "''")}')`;
+  // A couple's SharePoint user IDs. Looked up by email, which SharePoint matches even when it differs from the sign-in name.
+  async function principalsOf(c) {
+    const ids = [];
+    for (const email of emailsOf(c)) ids.push((await sp("web/ensureuser", { method: "POST", body: JSON.stringify({ logonName: email }) }, "manage")).Id);
+    return ids;
   }
+  async function setRole(path, principalId, role, on) {
+    if (on) await sp(`${path}/roleassignments/addroleassignment(principalid=${principalId},roledefid=${role})`, { method: "POST" }, "manage");
+    else await sp(`${path}/roleassignments/removeroleassignment(principalid=${principalId},roledefid=${role})`, { method: "POST" }, "manage").catch(() => null);
+  }
+  // A list that inherits the site's permissions gets its own (keeping everyone's current access) so a mentor couple can be added.
+  async function ownPermissions(path) {
+    if (!(await sp(`${path}?$select=HasUniqueRoleAssignments`, {}, "manage"))?.HasUniqueRoleAssignments)
+      await sp(`${path}/breakroleinheritance(copyRoleAssignments=true,clearSubscopes=false)`, { method: "POST" }, "manage");
+  }
+  // A mentor couple can read one Branch couple's roster row (their phones and emails), or no longer can.
+  async function contactAccess(couple, mentor, on) {
+    const row = `${listPath("couples")}/items(${Number(couple.itemId)})`;
+    for (const id of await principalsOf(mentor)) await setRole(row, id, READ, on);
+  }
+  // Gives (or removes) a mentor couple's access: the lists behind their dashboard numbers, adding their Branch's
+  // dates to the Gatherings calendar, and their Branch couples' contact details.
+  async function mentorAccess(c, on) {
+    const ids = await principalsOf(c);
+    for (const key of ["participation", "rsvps", "mentorRequests", "content"]) {
+      const role = key === "content" ? CONTRIBUTE : READ;
+      if (on) await ownPermissions(listPath(key));
+      for (const id of ids) await setRole(listPath(key), id, role, on);
+    }
+    for (const mentee of menteesOf(c)) await contactAccess(mentee, c, on);
+  }
+
   function leaderControls(c) {
     if (!state.leaderMode || !isLeader()) return "";
     const mentors = allCouples().filter(m => isMentor(m) && m.itemId !== c.itemId), cur = mentorOf(c);
@@ -869,7 +912,7 @@
         ${mentors.length ? "" : `<p class="sub" style="font-size:13px">Mark a couple as a mentor couple first.</p>`}`}</section>`;
   }
   function coupleView() {
-    const c = (state.rows.couples || []).map(item => D.read("couples", item)).find(x => x.itemId === state.coupleId);
+    const c = allCouples().find(x => x.itemId === String(state.coupleId));
     const from = state.coupleFrom || "branch";
     const back = `<button type="button" class="linkbtn" data-view="${from}" style="min-height:32px">‹ Back to ${from === "leaders" ? "Leader dashboard" : from === "mentor" ? "Mentor dashboard" : "Branch"}</button>`;
     if (!c) return back + card("Couple", empty("This couple isn’t available."));
@@ -881,7 +924,11 @@
         </div>
         ${(() => { const full = allCouples().find(x => x.itemId === c.itemId); const viewerMentor = full && mentorOf(full)?.itemId === myCouple()?.itemId;
           const icons = (isLeader() || viewerMentor) && (c.contact || c.gathering) ? `<div class="pref-icons">${c.contact ? `<span title="Preferred contact method">${c.contact === "Call" ? "📞" : c.contact === "Email" ? "✉️" : "💬"} ${esc(c.contact)}</span>` : ""}${c.gathering ? `<span title="Preferred gathering method">${c.gathering === "Virtual" ? "💻" : "🤝"} ${esc(c.gathering)}</span>` : ""}</div>` : "";
-          return (isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? " · " + esc(c.branch) : ""}</p>` : "") + icons; })()}
+          // Phones and emails only for leaders and this couple's mentor couple (who can read their roster row).
+          const contact = isLeader() || viewerMentor ? contactOf(c.itemId) : null;
+          const people = contact ? [[contact.spouse1Name, contact.email1, contact.phone1], [contact.spouse2Name, contact.email2, contact.phone2]].filter(([, email, phone]) => email || phone) : [];
+          const details = people.length ? `<div class="contact-list" style="display:grid;gap:6px">${people.map(([name, email, phone]) => `<p class="sub" style="margin:0;text-align:center"><b>${esc(String(name || "").split(/\s+/)[0])}</b>${email ? ` · <a href="mailto:${esc(email)}">${esc(email)}</a>` : ""}${phone ? ` · <a href="tel:${esc(phone.replace(/[^\d+]/g, ""))}">${esc(phone)}</a>` : ""}</p>`).join("")}</div>` : "";
+          return (isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? " · " + esc(c.branch) : ""}</p>` : "") + icons + details; })()}
         <p class="sub" style="text-align:center;margin:0">${c.anniversary ? `💍 Anniversary: ${esc(longDate(c.anniversary).replace(/, \d{4}$/, ""))}` : "Anniversary not added yet"}</p>
       </section>` + leaderControls(allCouples().find(x => x.itemId === c.itemId) || c);
   }
@@ -1219,8 +1266,15 @@
       const m = allCouples().find(x => x.itemId === sel?.value);
       if (!c) return;
       target.disabled = true;
+      const previous = mentorOf(c);
       await updateCouple(m ? { MentorCouple: emailsOf(m).join(";"), ...(m.branch ? { Branch: m.branch } : {}) } : { MentorCouple: null }, c);
-      state.message = m ? `Assigned to ${pairNameOf(m)}.` : "Mentor assignment removed."; render();
+      state.message = m ? `Assigned to ${pairNameOf(m)}.` : "Mentor assignment removed.";
+      // Only the assigned mentor couple can see this couple's phones and emails.
+      try {
+        if (previous && previous.itemId !== m?.itemId) await contactAccess(c, previous, false);
+        if (m && previous?.itemId !== m.itemId) await contactAccess(c, m, true);
+      } catch (error) { state.message += " Their mentor couple’s access to contact details couldn’t be updated: " + (error.message || notice(error)); }
+      render();
     },
     "react": async target => {
       const b = String(target.dataset.branch || ""), kind = target.dataset.kind, id = String(target.dataset.id || "").replace(/\D/g, "");
@@ -1244,7 +1298,8 @@
     "mentor-request": async target => {
       const c = profile(); if (!c) throw new Error("No couple profile");
       target.disabled = true;
-      await graph(`${base("mentorRequests")}/items`, { method: "POST", body: JSON.stringify({ fields: { Title: "Mentor request", CoupleKey: String(c.coupleKey || ""), Branch: String(c.branch || ""), Status: "New" } }) });
+      // Saved privately; the pilot sync passes it on to the mentor couple and leaders.
+      await save("pilotIntake", `mentor-request:${day()}`, { version: 1, kind: "mentor-request", date: day() });
       state.mentorSent = true; render();
     },
     "signout": async target => {
