@@ -792,33 +792,36 @@
   const personChain = (raw, email) => { const e = String(email || "").toLowerCase(); return [raw, !e ? "" : e === String(state.account?.username || "").toLowerCase() ? "me" : "user:" + e].filter(Boolean).join("|"); };
   // Gives (or removes) a mentor couple's read access to the lists behind their dashboard numbers.
   // Uses the SharePoint permission already approved for this app registration (AllSites.FullControl), as RCI Productions does.
-  async function spToken() {
-    const request = { scopes: [`https://${C.siteHost}/AllSites.FullControl`], account: state.account };
+  // SharePoint access level for a call. "write" (items only) is all couples ever use;
+  // "manage" (Full Control) is only for leaders changing mentor couples' list permissions.
+  const SP_SCOPES = { write: "AllSites.Write", manage: "AllSites.FullControl" };
+  async function spToken(level) {
+    const request = { scopes: [`https://${C.siteHost}/${SP_SCOPES[level]}`], account: state.account };
     try { return (await auth.acquireTokenSilent(request)).accessToken; } catch { return (await auth.acquireTokenPopup(request)).accessToken; }
   }
-  async function sp(path, opts = {}) {
+  async function sp(path, opts = {}, level = "write") {
     const url = new URL(`https://${C.siteHost}${C.sitePath}/_api/${path}`);
     if (url.hostname !== C.siteHost) throw new Error("Unexpected data destination");
-    const res = await fetch(url, { ...opts, headers: { Authorization: "Bearer " + await spToken(), Accept: "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata", ...(opts.headers || {}) } });
+    const res = await fetch(url, { ...opts, headers: { Authorization: "Bearer " + await spToken(level), Accept: "application/json;odata=nometadata", "Content-Type": "application/json;odata=nometadata", ...(opts.headers || {}) } });
     if (!res.ok) { const body = await res.json().catch(() => null); const e = new Error(body?.["odata.error"]?.message?.value || `SharePoint returned ${res.status}.`); e.status = res.status; throw e; }
     return res.status === 204 ? null : res.json().catch(() => null);
   }
   async function mentorAccess(c, on) {
     const READ = 1073741826, CONTRIBUTE = 1073741827;
     for (const email of emailsOf(c)) {
-      const user = await sp("web/ensureuser", { method: "POST", body: JSON.stringify({ logonName: `i:0#.f|membership|${email}` }) });
+      const user = await sp("web/ensureuser", { method: "POST", body: JSON.stringify({ logonName: `i:0#.f|membership|${email}` }) }, "manage");
       for (const key of ["participation", "rsvps", "mentorRequests"]) {
         const list = `web/lists/getbytitle('${C.lists[key].replace(/'/g, "''")}')`;
-        const info = await sp(`${list}?$select=HasUniqueRoleAssignments`);
+        const info = await sp(`${list}?$select=HasUniqueRoleAssignments`, {}, "manage");
         if (!info?.HasUniqueRoleAssignments) continue; // already inherits site access
-        if (on) await sp(`${list}/roleassignments/addroleassignment(principalid=${user.Id},roledefid=${READ})`, { method: "POST" });
-        else await sp(`${list}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${READ})`, { method: "POST" }).catch(() => null);
+        if (on) await sp(`${list}/roleassignments/addroleassignment(principalid=${user.Id},roledefid=${READ})`, { method: "POST" }, "manage");
+        else await sp(`${list}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${READ})`, { method: "POST" }, "manage").catch(() => null);
       }
       // Branch leaders can add (and remove) their Branch's dates on the Gatherings calendar.
       const content = `web/lists/getbytitle('${C.lists.content.replace(/'/g, "''")}')`;
-      if ((await sp(`${content}?$select=HasUniqueRoleAssignments`))?.HasUniqueRoleAssignments) {
-        if (on) await sp(`${content}/roleassignments/addroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" });
-        else await sp(`${content}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" }).catch(() => null);
+      if ((await sp(`${content}?$select=HasUniqueRoleAssignments`, {}, "manage"))?.HasUniqueRoleAssignments) {
+        if (on) await sp(`${content}/roleassignments/addroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" }, "manage");
+        else await sp(`${content}/roleassignments/removeroleassignment(principalid=${user.Id},roledefid=${CONTRIBUTE})`, { method: "POST" }, "manage").catch(() => null);
       }
     }
   }
