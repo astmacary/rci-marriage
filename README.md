@@ -82,3 +82,29 @@ Item-level permissions keep couples' writing away from other couples and from le
 
 ## Updating the app
 Edit the relevant app files, bump `APP_VERSION` in `index.html` and `CACHE` in `sw.js` together, then push to `main`. GitHub Pages republishes in about a minute.
+
+### The live app's code (`src/live/`)
+`live.js` is built from the numbered files in `src/live/`. Edit those, never `live.js` directly, then run `npm run build` and `npm test`. A test fails if `live.js` is out of date.
+
+| File | What's in it |
+| --- | --- |
+| `01-setup.js` | State, sign-in scopes, notifications |
+| `02-data.js` | Microsoft Graph calls, list loading, Monthly Content lookups |
+| `03-leader-videos.js` | Dropbox leader videos and "Done" tracking |
+| `04-load-view.js` | Which lists each screen loads; finding the signed-in couple and spouse |
+| `05-celebration.js` | Birthday and anniversary celebration |
+| `06-journal-data.js` | Journal folder, journal notes, reveals, saving responses |
+| `07-layout.js` | Fruit, weeks, tabs and page headers |
+| `08-home-grow.js` | Home and Grow |
+| `09-branch.js` | Branch page and Branch messages |
+| `10-us.js` | Sunday check-in, Journal, Our Orchard, sealed notes |
+| `11-gatherings.js` | Gatherings calendar and RSVPs |
+| `12-photos-roles.js` | Photos, mentor and leader roles, SharePoint permissions |
+| `13-profile.js` | Profile, couple pages, leader tools, photo uploads |
+| `14-saving.js` | Journal updates, sealing notes, couple onboarding requests |
+| `15-dashboards.js` | Mentor and leader dashboards |
+| `16-render.js` | Drawing the screen, pull to refresh |
+| `17-events.js` | Button actions (`ACTIONS`), form saves |
+| `18-boot.js` | Start-up and sign-in |
+
+The files share one scope (they're joined in order inside one function), so a later file can use anything an earlier one defines. Each button's `data-live="name"` maps to one entry in `ACTIONS` in `17-events.js`; a test checks that they match.

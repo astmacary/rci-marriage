@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "The RCI Marriage Ministry app for 2027, **Fruit of Our Union**.",
   "scripts": {
+    "build": "node scripts/build-live.cjs",
     "test": "node --test tests/*.test.cjs",
     "vendor": "node -e \"require('fs').copyFileSync('node_modules/@azure/msal-browser/lib/msal-browser.min.js','vendor/msal-browser.min.js')\""
   },
