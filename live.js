@@ -611,8 +611,7 @@
     const mine = couple?.coupleKey;
     const branchNames = [...new Set(allCouples().map(c => c.branch).filter(Boolean))].sort();
     const viewing = isLeader() ? (state.branchView ?? "all") : (couple?.branch || "");
-    const youFirst = (a, b) => (b.coupleKey === mine) - (a.coupleKey === mine);
-    const all = allCouples().sort((a, b) => youFirst(a, b) || pairNameOf(a).localeCompare(pairNameOf(b)));
+    const all = allCouples().sort((a, b) => pairNameOf(a).localeCompare(pairNameOf(b)));
     const mates = viewing ? all.filter(c => viewing === "all" || c.branch === viewing) : [];
     const circle = c => circleOf(c, mine);
     const ministry = panel(`The ministry · ${all.length} couple${all.length === 1 ? "" : "s"}`, all.length ? `<div class="avatars big">${all.map(circle).join("")}</div>` : empty("Couples will appear here as they join."));
@@ -789,7 +788,7 @@
     const yearly = ymd => people.flatMap(c => [
       D.sameYearlyDay(c.birthday1, ymd) ? { kind: "birthday", text: `${first(c.spouse1Name) || "Spouse"}’s birthday` } : null,
       D.sameYearlyDay(c.birthday2, ymd) ? { kind: "birthday", text: `${first(c.spouse2Name) || "Spouse"}’s birthday` } : null,
-      D.sameYearlyDay(c.anniversary, ymd) ? { kind: "anniversary", text: `${[first(c.spouse1Name), first(c.spouse2Name)].filter(Boolean).join(" & ") || "Couple"}’s anniversary`, years: Number(ymd.slice(0, 4)) - Number(c.anniversary.slice(0, 4)) } : null
+      D.sameYearlyDay(c.anniversary, ymd) ? { kind: "anniversary", text: `${pairNameOf(c)}’s anniversary`, years: Number(ymd.slice(0, 4)) - Number(c.anniversary.slice(0, 4)) } : null
     ]).filter(Boolean);
     const on = ymd => list.filter(g => g.date <= ymd && ymd <= g.end);
     if (!state.gcal) state.gcal = { month: t.slice(0, 7), sel: t };
@@ -890,7 +889,10 @@
   const menteesOf = (m, list = allCouples()) => list.filter(c => c.itemId !== m.itemId && mentorOf(c, list)?.itemId === m.itemId);
   // Food allergies each spouse enters on their Profile (kept in the couple's AppData); shown on their Branch profile.
   const allergiesOf = (c, n) => String((c?.app || allCouples().find(x => x.itemId === c?.itemId)?.app || {})[`allergies${n}`] || "").trim();
-  const pairNameOf = c => [c?.spouse1Name, c?.spouse2Name].map(n => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(" & ") || c?.title || "Couple";
+  // Which spouse shows first. Couples rows list spouse 1 first unless a leader set "show spouse 2 first" (AppData nameOrder "21").
+  const spouse2First = c => (c?.app || allCouples().find(x => x.itemId === c?.itemId)?.app || {}).nameOrder === "21";
+  const sides = c => spouse2First(c) ? [2, 1] : [1, 2];
+  const pairNameOf = c => sides(c).map(n => c?.["spouse" + n + "Name"]).map(n => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(" & ") || c?.title || "Couple";
   // A person's photo: their SharePoint photo, else their Microsoft photo when it's the signed-in person.
   const personChain = (raw, email) => { const e = String(email || "").toLowerCase(); return [raw, !e ? "" : e === String(state.account?.username || "").toLowerCase() ? "me" : "user:" + e].filter(Boolean).join("|"); };
   // Gives (or removes) a mentor couple's read access to the lists behind their dashboard numbers.
@@ -955,6 +957,7 @@
     if (!state.leaderMode || !isLeader()) return "";
     const mentors = allCouples().filter(m => isMentor(m) && m.itemId !== c.itemId), cur = mentorOf(c);
     return `<section class="card" style="gap:10px">${label("Leader tools")}
+      <button type="button" class="btn ghost" data-live="name-order" data-id="${esc(c.itemId)}" style="align-self:flex-start">Show ${esc(String((spouse2First(c) ? c.spouse1Name : c.spouse2Name) || "the other spouse").split(/\s+/)[0])} first</button>
       <button type="button" class="btn ghost" data-live="toggle-mentor" data-id="${esc(c.itemId)}" style="align-self:flex-start">${isMentor(c) ? "Mentor couple · Remove" : "Mark as mentor couple"}</button>
       ${isMentor(c) ? `<label for="mentor-branch">Branch name</label><div class="row" style="gap:8px"><input type="text" id="mentor-branch" maxlength="60" value="${esc(c.branch || "")}" placeholder="e.g. Olive" style="flex:1"><button type="button" class="btn small-btn" data-live="mentor-branch" data-id="${esc(c.itemId)}">Save</button></div>
         <p class="sub" style="font-size:13px">Saving also moves every couple assigned to them into this Branch.</p>` : `<label for="assign-mentor">Mentor couple</label><div class="row" style="gap:8px"><select id="assign-mentor" style="flex:1">
@@ -970,8 +973,7 @@
     return back + `<section class="card profile-card">
         <div class="cover-wrap">${c.couplePhoto ? `<img alt="Couples photo" data-photo="${esc(c.couplePhoto)}" hidden class="cover"><div class="cover cover-empty">Loading photo…</div>` : `<div class="cover cover-empty">No couples photo yet</div>`}</div>
         <div class="pair">
-          <div class="person">${face(personChain(c.photo1, c.email1 || c.memberEmails?.[0]), c.spouse1Name, 92)}<b>${esc(c.spouse1Name || "—")}</b></div>
-          <div class="person">${face(personChain(c.photo2, c.email2 || c.memberEmails?.[1]), c.spouse2Name, 92)}<b>${esc(c.spouse2Name || "—")}</b></div>
+          ${sides(c).map(n => `<div class="person">${face(personChain(c["photo" + n], c["email" + n] || c.memberEmails?.[n - 1]), c["spouse" + n + "Name"], 92)}<b>${esc(c["spouse" + n + "Name"] || "—")}</b></div>`).join("")}
         </div>
         ${(() => { const full = allCouples().find(x => x.itemId === c.itemId); const viewerMentor = full && mentorOf(full)?.itemId === myCouple()?.itemId;
           const icons = (isLeader() || viewerMentor) && (c.contact || c.gathering) ? `<div class="pref-icons">${c.contact ? `<span title="Preferred contact method">${c.contact === "Call" ? "📞" : c.contact === "Email" ? "✉️" : "💬"} ${esc(c.contact)}</span>` : ""}${c.gathering ? `<span title="Preferred gathering method">${c.gathering === "Virtual" ? "💻" : "🤝"} ${esc(c.gathering)}</span>` : ""}</div>` : "";
@@ -982,7 +984,7 @@
           const mentor = full && !isMentor(full) ? mentorOf(full) : null;
           const role = isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? ` of the ${esc(c.branch)} Branch` : ""}</p>`
             : mentor ? `<p style="text-align:center;margin:0;color:var(--muted)">Mentor couple: <b style="color:var(--fig)">${esc(pairNameOf(mentor))}</b></p>` : "";
-          const food = [[c.spouse1Name, allergiesOf(full || c, 1)], [c.spouse2Name, allergiesOf(full || c, 2)]].filter(([, a]) => a);
+          const food = sides(c).map(n => [c["spouse" + n + "Name"], allergiesOf(full || c, n)]).filter(([, a]) => a);
           const foodHtml = food.length ? `<div style="display:grid;gap:4px">${food.map(([name, a]) => `<p class="sub" style="margin:0;text-align:center">🍽️ <b>${esc(String(name || "").split(/\s+/)[0])}</b> · Food allergies: ${esc(a)}</p>`).join("")}</div>` : "";
           return role + icons + details + foodHtml; })()}
         <p class="sub" style="text-align:center;margin:0">${c.anniversary ? `💍 Anniversary: ${esc(longDate(c.anniversary).replace(/, \d{4}$/, ""))}` : "Anniversary not added yet"}</p>
@@ -1138,7 +1140,7 @@
   const myBranchCouples = () => { const me = myCouple(); if (!me) return [];
     const ids = new Set(menteesOf(me).map(c => c.itemId));
     return allCouples().filter(c => c.itemId !== me.itemId && (ids.has(c.itemId) || (me.branch && c.branch === me.branch && !isMentor(c)))); };
-  const coupleInitials = c => [c.spouse1Name, c.spouse2Name].map(n => String(n || "?").trim()[0] || "?").join("&");
+  const coupleInitials = c => sides(c).map(n => c["spouse" + n + "Name"]).map(n => String(n || "?").trim()[0] || "?").join("&");
   // A couple's round avatar button; pass the signed-in couple's key to mark them as "You".
   const circleOf = (c, mineKey) => { const me = mineKey && c.coupleKey === mineKey;
     return `<button type="button" class="av-btn${me ? " me" : ""}${isMentor(c) ? " mentor" : ""}" data-couple="${esc(c.itemId)}"><span><img alt="" data-photo="${esc(c.couplePhoto || "")}" hidden><b>${esc(coupleInitials(c))}</b></span>${me ? "You" : esc(pairNameOf(c))}</button>`; };
@@ -1311,6 +1313,13 @@
         await load("content");
       } catch (error) { state.message = notice(error); }
       render(); return;
+    },
+    "name-order": async target => {
+      if (!(state.leaderMode && isLeader())) return;
+      const c = allCouples().find(x => x.itemId === target.dataset.id); if (!c) return;
+      target.disabled = true;
+      await updateCouple({ AppData: JSON.stringify({ ...c.app, nameOrder: spouse2First(c) ? "" : "21" }) }, c);
+      render();
     },
     "toggle-mentor": async target => {
       if (!(state.leaderMode && isLeader())) return;
