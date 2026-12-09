@@ -888,6 +888,8 @@
     const want = String(c?.mentorCouple || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
     return want.length ? list.find(m => m.itemId !== c.itemId && emailsOf(m).some(e => want.includes(e))) || null : null; };
   const menteesOf = (m, list = allCouples()) => list.filter(c => c.itemId !== m.itemId && mentorOf(c, list)?.itemId === m.itemId);
+  // Food allergies each spouse enters on their Profile (kept in the couple's AppData); shown on their Branch profile.
+  const allergiesOf = (c, n) => String((c?.app || allCouples().find(x => x.itemId === c?.itemId)?.app || {})[`allergies${n}`] || "").trim();
   const pairNameOf = c => [c?.spouse1Name, c?.spouse2Name].map(n => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(" & ") || c?.title || "Couple";
   // A person's photo: their SharePoint photo, else their Microsoft photo when it's the signed-in person.
   const personChain = (raw, email) => { const e = String(email || "").toLowerCase(); return [raw, !e ? "" : e === String(state.account?.username || "").toLowerCase() ? "me" : "user:" + e].filter(Boolean).join("|"); };
@@ -977,7 +979,12 @@
           const contact = isLeader() || viewerMentor ? contactOf(c.itemId) : null;
           const people = contact ? [[contact.spouse1Name, contact.email1, contact.phone1], [contact.spouse2Name, contact.email2, contact.phone2]].filter(([, email, phone]) => email || phone) : [];
           const details = people.length ? `<div class="contact-list" style="display:grid;gap:6px">${people.map(([name, email, phone]) => `<p class="sub" style="margin:0;text-align:center"><b>${esc(String(name || "").split(/\s+/)[0])}</b>${email ? ` · <a href="mailto:${esc(email)}">${esc(email)}</a>` : ""}${phone ? ` · <a href="tel:${esc(phone.replace(/[^\d+]/g, ""))}">${esc(phone)}</a>` : ""}</p>`).join("")}</div>` : "";
-          return (isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? " · " + esc(c.branch) : ""}</p>` : "") + icons + details; })()}
+          const mentor = full && !isMentor(full) ? mentorOf(full) : null;
+          const role = isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? ` of the ${esc(c.branch)} Branch` : ""}</p>`
+            : mentor ? `<p style="text-align:center;margin:0;color:var(--muted)">Mentor couple: <b style="color:var(--fig)">${esc(pairNameOf(mentor))}</b></p>` : "";
+          const food = [[c.spouse1Name, allergiesOf(full || c, 1)], [c.spouse2Name, allergiesOf(full || c, 2)]].filter(([, a]) => a);
+          const foodHtml = food.length ? `<div style="display:grid;gap:4px">${food.map(([name, a]) => `<p class="sub" style="margin:0;text-align:center">🍽️ <b>${esc(String(name || "").split(/\s+/)[0])}</b> · Food allergies: ${esc(a)}</p>`).join("")}</div>` : "";
+          return role + icons + details + foodHtml; })()}
         <p class="sub" style="text-align:center;margin:0">${c.anniversary ? `💍 Anniversary: ${esc(longDate(c.anniversary).replace(/, \d{4}$/, ""))}` : "Anniversary not added yet"}</p>
       </section>` + leaderControls(allCouples().find(x => x.itemId === c.itemId) || c);
   }
@@ -1004,6 +1011,8 @@
         <span style="font-size:16px;word-break:break-all;color:var(--muted)">${esc(state.account?.username || "")}</span>
         <label for="pf-phone">Phone number</label><input id="pf-phone" type="tel" name="phone" maxlength="40" ${state.profileEdit ? "" : "disabled"} value="${esc(myPhone || "")}" placeholder="(555) 555-5555" autocomplete="tel">
         <label for="pf-bday">Birthday</label><input id="pf-bday" type="date" name="birthday" ${state.profileEdit ? "" : "disabled"} value="${esc(myBday || "")}">
+        <label for="pf-allergy">Food allergies</label><input id="pf-allergy" type="text" name="allergies" maxlength="200" ${state.profileEdit ? "" : "disabled"} value="${esc(allergiesOf(c, two ? 2 : 1))}" placeholder="e.g. Peanuts, shellfish (or None)">
+        <p class="sub" style="font-size:13px;margin:-4px 0 0">Your Branch can see this, so meals and gatherings can plan around it.</p>
         ${label("About us", ";margin-top:6px")}
         <label for="pf-anniv">Anniversary date</label><input id="pf-anniv" type="date" name="anniversary" ${state.profileEdit ? "" : "disabled"} value="${esc(c.anniversary || "")}">
         <span style="font-weight:600">Preferred contact method</span>${pills("contact", c.contact, ["Text", "Call", "Email"])}
@@ -1448,7 +1457,9 @@
         const bday = String(values.get("birthday") || ""), phone = String(values.get("phone") || "").trim().slice(0, 40);
         if (bday && !/^\d{4}-\d{2}-\d{2}$/.test(bday)) throw new Error("Invalid date");
         const n = mySide() === "spouse2" ? "2" : "1";
-        await updateCouple({ [`Spouse${n}Phone`]: phone || null, [`Spouse${n}Birthday`]: bday ? D.toDate(bday) : null, AnniversaryDate: anniv ? D.toDate(anniv) : null,
+        const allergies = String(values.get("allergies") || "").trim().slice(0, 200);
+        const app = { ...(allCouples().find(x => x.itemId === profile()?.itemId)?.app || {}), [`allergies${n}`]: allergies };
+        await updateCouple({ AppData: JSON.stringify(app), [`Spouse${n}Phone`]: phone || null, [`Spouse${n}Birthday`]: bday ? D.toDate(bday) : null, AnniversaryDate: anniv ? D.toDate(anniv) : null,
           PreferredContact: ["Text", "Call", "Email"].includes(contact) ? contact : null,
           PreferredGathering: ["In person", "Virtual"].includes(gathering) ? gathering : null });
         state.profileEdit = false;
