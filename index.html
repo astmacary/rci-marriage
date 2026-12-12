@@ -191,6 +191,7 @@ nav.tabs button[data-view="today"] svg,nav.tabs button[data-view="checkin"] svg{
 .avatars.big{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:14px 8px}
 .avatars.big .av-btn{width:auto;font-size:12.5px;font-weight:600}
 .avatars.big .av-btn span{width:72px;height:72px;font-size:18px}
+.alert-dot{position:absolute;top:2px;right:2px;width:12px;height:12px;border-radius:50%;background:#D93025;border:2px solid var(--surface,#fff);pointer-events:none}nav.tabs .alert-dot{top:6px;right:calc(50% - 20px)}
 .btn.badge-red{background:#B23A48;border-color:#B23A48;color:#FFFFFF;font-weight:700;align-self:flex-start}
 .brand-theme{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
 .theme-line{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;padding-left:12px;border-left:1px solid rgba(196,149,95,.5);min-width:0;align-self:stretch}
@@ -313,7 +314,7 @@ th:first-child,td:first-child{padding-left:0}
 const CONFIG = window.RCI_CONFIG;
 const onAppHost = CONFIG.appHosts.includes(location.hostname) && location.pathname.startsWith(CONFIG.appPath);
 const DEMO = new URLSearchParams(location.search).has("demo") || !onAppHost;
-const APP_VERSION = "81";
+const APP_VERSION = "82";
 
 /* ---------- content (moves to the Monthly Content list when live) ---------- */
 const TYPES = {
@@ -700,6 +701,6 @@ render(); lastView = current();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 <script src="vendor/msal-browser.min.js" defer></script>
-<script src="live.js?v=64" defer></script>
+<script src="live.js?v=65" defer></script>
 </body>
 </html>

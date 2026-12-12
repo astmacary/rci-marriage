@@ -294,7 +294,7 @@
   // After the first screen, quietly load what the other main screens need, so their first visit is instant too.
   async function prefetchViews() {
     const views = ["today", "checkin", "branch", "gather", "profile", "grow"].filter(v => v !== state.view);
-    const keys = [...new Set(views.flatMap(needsFor).concat(C.lists.directory && !isLeader() ? ["directory"] : []))].filter(k => state.lists[k]);
+    const keys = [...new Set(views.flatMap(needsFor).concat(C.lists.directory && !isLeader() ? ["directory"] : [], isLeader() ? ["mentorRequests"] : []))].filter(k => state.lists[k]);
     try { await Promise.all(keys.map(load).concat(state.journal ? [] : [loadJournal()])); } catch { return; }
     const now = Date.now(); views.forEach(v => { state.viewFresh[v] = now; });
     saveSnapshot();
@@ -559,13 +559,17 @@
   };
   function tabBar() {
     const cur = TAB_OF[state.view];
-    const item = (id, view, text) => `<button type="button" data-view="${view}" ${cur === id ? 'aria-current="page"' : ""} ${state.loading ? "disabled" : ""}>${TAB_ICON[id]}${text}</button>`;
+    const alerts = leaderAlerts();
+    const item = (id, view, text) => `<button type="button" data-view="${view}" ${cur === id ? 'aria-current="page"' : ""} ${state.loading ? "disabled" : ""} style="position:relative"${id === "profile" && alerts ? ` aria-label="${text}, ${alerts} open request${alerts === 1 ? "" : "s"}"` : ""}>${TAB_ICON[id]}${text}${id === "profile" ? alertDot(alerts) : ""}</button>`;
     return `<nav class="tabs" aria-label="Main"><div>${item("today","today","Home")}${item("us","grow","Check In")}${item("branch","branch","Branch")}${item("gather","gather","Gatherings")}${item("profile","profile","Profile")}</div></nav>`;
   }
   function usSeg(cur) {
     const a = (view, text) => `<button type="button" data-view="${view}" ${cur === view ? 'aria-current="page"' : ""}>${text}</button>`;
     return `<div class="seg seg4">${a("grow","Grow")}${a("checkin","Check-in")}${a("journal","Journal")}${a("orchard","Our Orchard")}</div>`;
   }
+  // Open (not yet contacted) requests for the leaders: a red dot on the way to the Leader dashboard.
+  const leaderAlerts = () => isLeader() ? (state.rows.mentorRequests || []).filter(item => (item.fields?.Status || "New") !== "Contacted").length : 0;
+  const alertDot = n => n ? `<span class="alert-dot" aria-hidden="true"></span>` : "";
   function header() {
     const v = state.view, f = currentFruit();
     const T = (title, below = "", seg = "") => `<header class="head"><h1>${title}</h1>${below ? `<div class="eyebrow" style="font-weight:400">${below}</div>` : ""}${seg}</header>`;
@@ -579,7 +583,7 @@
     if (v === "branch") return T(esc(profile()?.branch ? profile().branch + " Branch" : "Branch"));
     if (v === "couple") { const c = allCouples().find(x => x.itemId === String(state.coupleId)); return T(esc(c?.title || pairNameOf(c) || "Couple")); }
     if (v === "gather") return T("Gatherings &amp; Special Dates");
-    if (v === "profile") return T(`<span style="display:flex;justify-content:space-between;align-items:center;gap:10px">My Profile${isMentor(myCouple()) || isLeader() ? `<button type="button" class="icon-round" data-view="mentor" aria-label="Mentor dashboard" title="Mentor dashboard" style="margin-left:auto;font-size:18px;color:var(--fig)">★</button>` : ""}${isLeader() ? `<button type="button" class="icon-round" data-view="leaders" aria-label="Leader view" title="Leader view"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7" r="3"/><circle cx="5" cy="10" r="2.2"/><circle cx="19" cy="10" r="2.2"/><path d="M7.5 20v-1.5a4.5 4.5 0 0 1 9 0V20M1.5 20v-1a3.5 3.5 0 0 1 4.6-3.3M22.5 20v-1a3.5 3.5 0 0 0-4.6-3.3"/></svg></button>` : ""}</span>`);
+    if (v === "profile") return T(`<span style="display:flex;justify-content:space-between;align-items:center;gap:10px">My Profile${isMentor(myCouple()) || isLeader() ? `<button type="button" class="icon-round" data-view="mentor" aria-label="Mentor dashboard" title="Mentor dashboard" style="margin-left:auto;font-size:18px;color:var(--fig)">★</button>` : ""}${isLeader() ? `<button type="button" class="icon-round" data-view="leaders" aria-label="Leader view${leaderAlerts() ? `, ${leaderAlerts()} open request${leaderAlerts() === 1 ? "" : "s"}` : ""}" title="Leader view" style="position:relative">${alertDot(leaderAlerts())}<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7" r="3"/><circle cx="5" cy="10" r="2.2"/><circle cx="19" cy="10" r="2.2"/><path d="M7.5 20v-1.5a4.5 4.5 0 0 1 9 0V20M1.5 20v-1a3.5 3.5 0 0 1 4.6-3.3M22.5 20v-1a3.5 3.5 0 0 0-4.6-3.3"/></svg></button>` : ""}</span>`);
     if (v === "mentor") return T(`<span class="dash-title">How ${esc(myCouple()?.branch || "Your Branch")} Is Growing</span>`, `<span style="text-transform:uppercase;letter-spacing:.06em;font-weight:700;color:var(--fig)">Mentor dashboard · ${esc(fmt({ month: "long", year: "numeric" }))} · ${esc(f[1])}</span><br><em style="font-size:13px">Participation only, never what couples write.</em>`, `<button type="button" class="linkbtn" data-view="profile" style="color:var(--cream);min-height:32px">‹ Back to couple view</button>`);
     if (v === "leaders") return T(`<span style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px"><span class="dash-title">How The Ministry Is Growing</span>${state.lists.onboarding && !state.loading && !state.errors.onboarding ? button("couple-onboard-open", "+ Add Couple") : ""}</span>`, `<span style="text-transform:uppercase;letter-spacing:.06em;font-weight:700;color:var(--fig)">Leader dashboard · ${esc(fmt({ month: "long", year: "numeric" }))} · ${esc(f[1])}</span><br><em style="font-size:13px">Participation only, never what couples write.</em>`, `<button type="button" class="linkbtn" data-view="profile" style="color:var(--cream);min-height:32px">‹ Back to couple view</button>`);
     return H("", "RCI Marriage");
@@ -1132,7 +1136,9 @@
     slot.querySelector(".me-btn")?.remove();
     if (!state.account) return;
     const btn = document.createElement("button"); btn.type = "button"; btn.className = "me-btn"; btn.dataset.view = "profile"; btn.setAttribute("aria-label", "My profile");
-    btn.innerHTML = face(myPhotoChain(), myName(), 44); slot.append(btn);
+    const alerts = leaderAlerts(); btn.style.position = "relative";
+    if (alerts) btn.setAttribute("aria-label", `My profile, ${alerts} open request${alerts === 1 ? "" : "s"}`);
+    btn.innerHTML = face(myPhotoChain(), myName(), 44) + alertDot(alerts); slot.append(btn);
   }
   async function updateJournal(changes) {
     const item = state.journal;

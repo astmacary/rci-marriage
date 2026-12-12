@@ -43,7 +43,7 @@
   // After the first screen, quietly load what the other main screens need, so their first visit is instant too.
   async function prefetchViews() {
     const views = ["today", "checkin", "branch", "gather", "profile", "grow"].filter(v => v !== state.view);
-    const keys = [...new Set(views.flatMap(needsFor).concat(C.lists.directory && !isLeader() ? ["directory"] : []))].filter(k => state.lists[k]);
+    const keys = [...new Set(views.flatMap(needsFor).concat(C.lists.directory && !isLeader() ? ["directory"] : [], isLeader() ? ["mentorRequests"] : []))].filter(k => state.lists[k]);
     try { await Promise.all(keys.map(load).concat(state.journal ? [] : [loadJournal()])); } catch { return; }
     const now = Date.now(); views.forEach(v => { state.viewFresh[v] = now; });
     saveSnapshot();

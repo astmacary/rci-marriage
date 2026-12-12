@@ -115,5 +115,7 @@
     slot.querySelector(".me-btn")?.remove();
     if (!state.account) return;
     const btn = document.createElement("button"); btn.type = "button"; btn.className = "me-btn"; btn.dataset.view = "profile"; btn.setAttribute("aria-label", "My profile");
-    btn.innerHTML = face(myPhotoChain(), myName(), 44); slot.append(btn);
+    const alerts = leaderAlerts(); btn.style.position = "relative";
+    if (alerts) btn.setAttribute("aria-label", `My profile, ${alerts} open request${alerts === 1 ? "" : "s"}`);
+    btn.innerHTML = face(myPhotoChain(), myName(), 44) + alertDot(alerts); slot.append(btn);
   }
