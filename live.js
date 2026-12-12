@@ -262,6 +262,45 @@
   function rememberedLists() {
     try { const saved = JSON.parse(localStorage.getItem(listsKey()) || "null"); return saved?.site && saved.lists ? saved : null; } catch { return null; }
   }
+  // The SharePoint lists each screen reads.
+  function needsFor(v) {
+    return v === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
+        : v === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
+        : v === "checkin" ? ["checkins", "couples"]
+        : v === "journal" ? ["couples", "content", "pilotIntake"]
+        : v === "orchard" ? ["couples", "content", "pilotIntake"]
+        : v === "branch" ? ["couples", "messages", "pilotIntake"]
+        : ["couple", "profile"].includes(v) ? ["couples"]
+        : v === "grow" ? ["content", "couples", "pilotIntake"]
+        : v === "gather" ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
+  }
+  // The last data this person saw, kept on this device so the app opens showing it while it refreshes.
+  const snapKey = () => "rci-marriage:snap:" + oid();
+  function saveSnapshot() {
+    try { localStorage.setItem(snapKey(), JSON.stringify({ at: Date.now(), rows: state.rows, journal: state.journal, shared: state.shared, notes: state.notes })); }
+    catch { try { localStorage.removeItem(snapKey()); } catch { /* Storage unavailable. */ } }
+  }
+  function restoreSnapshot() {
+    try {
+      const snap = JSON.parse(localStorage.getItem(snapKey()) || "null"), saved = rememberedLists();
+      if (!snap?.rows || !saved || Date.now() - snap.at > 14 * 864e5) return false;
+      state.site = { id: saved.site }; Object.assign(state.lists, saved.lists);
+      state.rows = snap.rows; state.journal = snap.journal || null; state.shared = snap.shared || []; state.notes = snap.notes || [];
+      if (state.rows.content) state.content = state.rows.content.map(item => ({ item, app: D.parse(item), data: D.read("content", item) }));
+      for (const v of ["today", "checkin", "branch", "gather", "profile", "grow", "journal", "orchard", "couple"]) state.viewFresh[v] = 1; // shown now, refreshed quietly
+      return true;
+    } catch { return false; }
+  }
+  // After the first screen, quietly load what the other main screens need, so their first visit is instant too.
+  async function prefetchViews() {
+    const views = ["today", "checkin", "branch", "gather", "profile", "grow"].filter(v => v !== state.view);
+    const keys = [...new Set(views.flatMap(needsFor).concat(C.lists.directory && !isLeader() ? ["directory"] : []))].filter(k => state.lists[k]);
+    try { await Promise.all(keys.map(load).concat(state.journal ? [] : [loadJournal()])); } catch { return; }
+    const now = Date.now(); views.forEach(v => { state.viewFresh[v] = now; });
+    saveSnapshot();
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (!typing && !state.loading) render();
+  }
   // A screen already loaded once shows at once from what the app has; it refreshes quietly when older than 45 seconds.
   state.viewFresh = state.viewFresh || {};
   async function loadView() {
@@ -291,15 +330,7 @@
           await findLists();
         }
       }
-      let needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
-        : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
-        : state.view === "checkin" ? ["checkins", "couples"]
-        : state.view === "journal" ? ["couples", "content", "pilotIntake"]
-        : state.view === "orchard" ? ["couples", "content", "pilotIntake"]
-        : state.view === "branch" ? ["couples", "messages", "pilotIntake"]
-        : ["couple", "profile"].includes(state.view) ? ["couples"]
-        : state.view === "grow" ? ["content", "couples", "pilotIntake"]
-        : state.view === "gather" ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
+      let needed = needsFor(state.view);
       // Mentor screens: check the roster first, and skip the mentor-only lists for couples who aren't mentors.
       if (state.view === "mentor" && !isLeader()) {
         await Promise.all([load("couples"), state.lists.directory ? load("directory") : null]);
@@ -320,7 +351,7 @@
 
     } catch (error) { state.message = notice(error); }
     timed(`Whole page: ${viewName}`, viewStarted, 0, quiet ? "background" : "done");
-    if (!state.message) state.viewFresh[viewName] = Date.now();
+    if (!state.message) { state.viewFresh[viewName] = Date.now(); saveSnapshot(); }
     if (!quiet) { state.loading = false; render(); return; }
     // Quiet refresh: redraw only if something changed, and never while the person is typing.
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
@@ -1416,6 +1447,7 @@
       if (push.busy) return;
       try { await changePush(false); } catch { /* Signing out still goes ahead if this device can't be unsubscribed. */ }
       controller.abort(); controller = new AbortController(); const account = state.account;
+      try { localStorage.removeItem(snapKey()); } catch { /* Storage unavailable. */ }
       state.account = null; state.rows = {}; state.journal = null; state.shared = []; state.site = null; render();
       await auth.logoutRedirect({ account, postLogoutRedirectUri: C.redirectUri });
     }
@@ -1569,7 +1601,12 @@
     try { result = await auth.handleRedirectPromise(); }
     catch (e) { if (e?.errorCode === "interaction_in_progress") { clearStuck(); result = await auth.handleRedirectPromise(); } else throw e; }
     state.account = result?.account || auth.getAllAccounts().find(account => account.tenantId === C.tenantId) || null;
-    if (state.account) { auth.setActiveAccount(state.account); await checkPush(); await loadView(); celebrateOpening(); }
+    if (state.account) {
+      auth.setActiveAccount(state.account);
+      if (restoreSnapshot()) { state.booting = false; render(); }
+      await checkPush(); await loadView(); celebrateOpening();
+      prefetchViews();
+    }
   } catch (error) { state.message = notice(error); }
   state.booting = false; if (!state.account) render();
 })();
