@@ -126,8 +126,10 @@ async function forwardMentorRequests(couples, intake, existing, create) {
   const done = new Set(existing.map(item => item.fields?.Title));
   for (const row of intake) {
     const couple = byMember.get(lower(row.createdBy?.user?.id));
-    if (!couple || parse(row).kind !== "mentor-request" || done.has(`request:${row.id}`)) continue;
-    await create({ Title: `request:${row.id}`, CoupleKey: String(couple.data.coupleKey || couple.id), Branch: String(couple.data.branch || ""), Status: "New" });
+    const kind = parse(row).kind, title = kind === "leader-request" ? `leader:${row.id}` : `request:${row.id}`;
+    if (!couple || !["mentor-request", "leader-request"].includes(kind) || done.has(title)) continue;
+    // A leader request goes to Pastor Marvin & Ashley only; the app hides it from mentor couples.
+    await create({ Title: title, CoupleKey: String(couple.data.coupleKey || couple.id), Branch: String(couple.data.branch || ""), Status: "New" });
   }
 }
 

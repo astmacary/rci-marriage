@@ -62,7 +62,12 @@
     const want = String(c?.mentorCouple || "").toLowerCase().split(/[;,\s]+/).filter(Boolean);
     return want.length ? list.find(m => m.itemId !== c.itemId && emailsOf(m).some(e => want.includes(e))) || null : null; };
   const menteesOf = (m, list = allCouples()) => list.filter(c => c.itemId !== m.itemId && mentorOf(c, list)?.itemId === m.itemId);
-  const pairNameOf = c => [c?.spouse1Name, c?.spouse2Name].map(n => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(" & ") || c?.title || "Couple";
+  // Food allergies each spouse enters on their Profile (kept in the couple's AppData); shown on their Branch profile.
+  const allergiesOf = (c, n) => String((c?.app || allCouples().find(x => x.itemId === c?.itemId)?.app || {})[`allergies${n}`] || "").trim();
+  // Which spouse shows first. Couples rows list spouse 1 first unless a leader set "show spouse 2 first" (AppData nameOrder "21").
+  const spouse2First = c => (c?.app || allCouples().find(x => x.itemId === c?.itemId)?.app || {}).nameOrder === "21";
+  const sides = c => spouse2First(c) ? [2, 1] : [1, 2];
+  const pairNameOf = c => sides(c).map(n => c?.["spouse" + n + "Name"]).map(n => String(n || "").trim().split(/\s+/)[0]).filter(Boolean).join(" & ") || c?.title || "Couple";
   // A person's photo: their SharePoint photo, else their Microsoft photo when it's the signed-in person.
   const personChain = (raw, email) => { const e = String(email || "").toLowerCase(); return [raw, !e ? "" : e === String(state.account?.username || "").toLowerCase() ? "me" : "user:" + e].filter(Boolean).join("|"); };
   // Gives (or removes) a mentor couple's read access to the lists behind their dashboard numbers.

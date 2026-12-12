@@ -28,11 +28,25 @@
   const describe = url => { let text = decodeURIComponent(url.pathname).replace(/^\/v1\.0\/sites\/[^/]+/, "").replace(/^.*\/_api\//, "SharePoint: ");
     const names = new Map(Object.entries(state.lists).filter(([, id]) => id).map(([key, id]) => [id, C.lists[key]]));
     return text.split("/").map(part => names.get(part) || part).join("/").replace(/^\/lists\//, "").slice(0, 80); };
+  // Microsoft asks web apps to sign in again about once a day. Like the team apps, go through Microsoft and
+  // come straight back (no password while the Microsoft session lasts) instead of stopping on a sign-in screen.
+  let reauthing = null;
+  function clearStuck() { for (const name of ["sessionStorage", "localStorage"]) { try { globalThis[name]?.removeItem("msal.interaction.status"); } catch { /* Storage unavailable. */ } } }
+  async function silentToken(extra = scopes) {
+    try { return await auth.acquireTokenSilent({ scopes: extra, account: state.account }); }
+    catch (error) {
+      if (!reauthing) reauthing = (async () => {
+        const go = () => auth.acquireTokenRedirect({ scopes, account: state.account, loginHint: state.account?.username });
+        try { await go(); } catch (e) { if (e?.errorCode === "interaction_in_progress") { clearStuck(); await go(); } else { reauthing = null; throw error; } }
+      })();
+      await reauthing; return new Promise(() => {}); // the page is leaving for Microsoft
+    }
+  }
   async function graph(path, options = {}) {
     const url = new URL(path, "https://graph.microsoft.com/v1.0/");
     if (url.origin !== "https://graph.microsoft.com" || !(url.pathname.startsWith("/v1.0/sites/") || url.pathname === "/v1.0/me/photo/$value")) throw new Error("Unexpected data destination");
     const started = performance.now();
-    const token = await auth.acquireTokenSilent({ scopes, account: state.account });
+    const token = await silentToken();
     const tokenMs = performance.now() - started;
     const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal,
       headers: { Authorization: `Bearer ${token.accessToken}`, "Content-Type": "application/json", ...options.headers } });

@@ -11,7 +11,7 @@
       finally { state.videoUploading = false; render(); }
       return;
     },
-    "signin": async target => { await auth.loginRedirect({ scopes, redirectUri: C.redirectUri }); },
+    "signin": async target => { clearStuck(); await auth.loginRedirect({ scopes, redirectUri: C.redirectUri }); },
     "timing-toggle": async target => {
       try { if (timingOn()) localStorage.removeItem(timingKey); else localStorage.setItem(timingKey, "1"); } catch { /* Storage unavailable. */ }
       timings.length = 0; render();
@@ -47,6 +47,13 @@
         await load("content");
       } catch (error) { state.message = notice(error); }
       render(); return;
+    },
+    "name-order": async target => {
+      if (!(state.leaderMode && isLeader())) return;
+      const c = allCouples().find(x => x.itemId === target.dataset.id); if (!c) return;
+      target.disabled = true;
+      await updateCouple({ AppData: JSON.stringify({ ...c.app, nameOrder: spouse2First(c) ? "" : "21" }) }, c);
+      render();
     },
     "toggle-mentor": async target => {
       if (!(state.leaderMode && isLeader())) return;
@@ -101,6 +108,13 @@
       await graph(`${base("mentorRequests")}/items/${encodeURIComponent(target.dataset.id)}/fields`, { method: "PATCH", body: JSON.stringify({ Status: "Contacted" }) });
       await load("mentorRequests"); render();
     },
+    "leader-request": async target => {
+      const c = profile(); if (!c) throw new Error("No couple profile");
+      target.disabled = true;
+      // Saved privately like a mentor request; the pilot sync passes it on to the leaders only.
+      await save("pilotIntake", `leader-request:${day()}`, { version: 1, kind: "leader-request", date: day() });
+      state.leaderSent = true; render();
+    },
     "mentor-request": async target => {
       const c = profile(); if (!c) throw new Error("No couple profile");
       target.disabled = true;
@@ -112,6 +126,7 @@
       if (push.busy) return;
       try { await changePush(false); } catch { /* Signing out still goes ahead if this device can't be unsubscribed. */ }
       controller.abort(); controller = new AbortController(); const account = state.account;
+      try { localStorage.removeItem(snapKey()); } catch { /* Storage unavailable. */ }
       state.account = null; state.rows = {}; state.journal = null; state.shared = []; state.site = null; render();
       await auth.logoutRedirect({ account, postLogoutRedirectUri: C.redirectUri });
     }
@@ -193,7 +208,9 @@
         const bday = String(values.get("birthday") || ""), phone = String(values.get("phone") || "").trim().slice(0, 40);
         if (bday && !/^\d{4}-\d{2}-\d{2}$/.test(bday)) throw new Error("Invalid date");
         const n = mySide() === "spouse2" ? "2" : "1";
-        await updateCouple({ [`Spouse${n}Phone`]: phone || null, [`Spouse${n}Birthday`]: bday ? D.toDate(bday) : null, AnniversaryDate: anniv ? D.toDate(anniv) : null,
+        const allergies = String(values.get("allergies") || "").trim().slice(0, 200);
+        const app = { ...(allCouples().find(x => x.itemId === profile()?.itemId)?.app || {}), [`allergies${n}`]: allergies };
+        await updateCouple({ AppData: JSON.stringify(app), [`Spouse${n}Phone`]: phone || null, [`Spouse${n}Birthday`]: bday ? D.toDate(bday) : null, AnniversaryDate: anniv ? D.toDate(anniv) : null,
           PreferredContact: ["Text", "Call", "Email"].includes(contact) ? contact : null,
           PreferredGathering: ["In person", "Virtual"].includes(gathering) ? gathering : null });
         state.profileEdit = false;

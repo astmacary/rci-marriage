@@ -5,8 +5,7 @@
     const mine = couple?.coupleKey;
     const branchNames = [...new Set(allCouples().map(c => c.branch).filter(Boolean))].sort();
     const viewing = isLeader() ? (state.branchView ?? "all") : (couple?.branch || "");
-    const youFirst = (a, b) => (b.coupleKey === mine) - (a.coupleKey === mine);
-    const all = allCouples().sort((a, b) => youFirst(a, b) || pairNameOf(a).localeCompare(pairNameOf(b)));
+    const all = allCouples().sort((a, b) => pairNameOf(a).localeCompare(pairNameOf(b)));
     const mates = viewing ? all.filter(c => viewing === "all" || c.branch === viewing) : [];
     const circle = c => circleOf(c, mine);
     const ministry = panel(`The ministry · ${all.length} couple${all.length === 1 ? "" : "s"}`, all.length ? `<div class="avatars big">${all.map(circle).join("")}</div>` : empty("Couples will appear here as they join."));
@@ -16,7 +15,8 @@
       <p class="sub">Your Branch is 4–5 couples with a mentor couple.</p>`);
     return ministry + yours
       + messagesCard(viewing)
-      + panel("Your mentor couple", `<div style="font-size:16px;font-weight:700">${esc((() => { const full = allCouples().find(x => x.itemId === couple?.itemId); const m = full && mentorOf(full); return m ? pairNameOf(m) : "To be announced"; })())}</div><p class="sub">Want to talk something through? Tick “We’d like our mentor couple to reach out” on your Sunday check-in. Only they get a heads-up, with no details.</p>${state.mentorSent ? `<p class="sub" style="font-weight:600;color:var(--fig)">Request sent. Your mentor couple will reach out.</p>` : `<button class="btn" type="button" data-live="mentor-request">We’d like our mentor couple to reach out</button>`}`);
+      + panel("Your mentor couple", `<div style="font-size:16px;font-weight:700">${esc((() => { const full = allCouples().find(x => x.itemId === couple?.itemId); const m = full && mentorOf(full); return m ? pairNameOf(m) : "To be announced"; })())}</div><p class="sub">Want to talk something through? Tick “We’d like our mentor couple to reach out” on your Sunday check-in. Only they get a heads-up, with no details.</p>${state.mentorSent ? `<p class="sub" style="font-weight:600;color:var(--fig)">Request sent. Your mentor couple will reach out.</p>` : `<button class="btn" type="button" data-live="mentor-request">We’d like our mentor couple to reach out</button>`}`)
+      + panel("Need Pastor Marvin & Ashley?", `<p class="sub" style="margin:0">If something needs the ministry leaders, let them know and they'll reach out to you. They get a heads-up with no details; your mentor couple isn't told.</p>${state.leaderSent ? `<p class="sub" style="font-weight:600;color:var(--fig)">Sent. Pastor Marvin & Ashley will reach out.</p>` : `<button class="btn ghost" type="button" data-live="leader-request">We’d like Pastor Marvin & Ashley to reach out</button>`}`);
   }
   // Branch messages (like RCI Security): a "Branch Messages" list; the app shows only your Branch's posts.
   const REACTS = [["heart", "❤️"], ["up", "👍"], ["down", "👎"]];

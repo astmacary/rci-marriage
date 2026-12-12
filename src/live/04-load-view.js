@@ -11,8 +11,59 @@
   function rememberedLists() {
     try { const saved = JSON.parse(localStorage.getItem(listsKey()) || "null"); return saved?.site && saved.lists ? saved : null; } catch { return null; }
   }
+  // The SharePoint lists each screen reads.
+  function needsFor(v) {
+    return v === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
+        : v === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
+        : v === "checkin" ? ["checkins", "couples"]
+        : v === "journal" ? ["couples", "content", "pilotIntake"]
+        : v === "orchard" ? ["couples", "content", "pilotIntake"]
+        : v === "branch" ? ["couples", "messages", "pilotIntake"]
+        : ["couple", "profile"].includes(v) ? ["couples"]
+        : v === "grow" ? ["content", "couples", "pilotIntake"]
+        : v === "gather" ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
+  }
+  // The last data this person saw, kept on this device so the app opens showing it while it refreshes.
+  const snapKey = () => "rci-marriage:snap:" + oid();
+  function saveSnapshot() {
+    try { localStorage.setItem(snapKey(), JSON.stringify({ at: Date.now(), rows: state.rows, journal: state.journal, shared: state.shared, notes: state.notes })); }
+    catch { try { localStorage.removeItem(snapKey()); } catch { /* Storage unavailable. */ } }
+  }
+  function restoreSnapshot() {
+    try {
+      const snap = JSON.parse(localStorage.getItem(snapKey()) || "null"), saved = rememberedLists();
+      if (!snap?.rows || !saved || Date.now() - snap.at > 14 * 864e5) return false;
+      state.site = { id: saved.site }; Object.assign(state.lists, saved.lists);
+      state.rows = snap.rows; state.journal = snap.journal || null; state.shared = snap.shared || []; state.notes = snap.notes || [];
+      if (state.rows.content) state.content = state.rows.content.map(item => ({ item, app: D.parse(item), data: D.read("content", item) }));
+      for (const v of ["today", "checkin", "branch", "gather", "profile", "grow", "journal", "orchard", "couple"]) state.viewFresh[v] = 1; // shown now, refreshed quietly
+      return true;
+    } catch { return false; }
+  }
+  // After the first screen, quietly load what the other main screens need, so their first visit is instant too.
+  async function prefetchViews() {
+    const views = ["today", "checkin", "branch", "gather", "profile", "grow"].filter(v => v !== state.view);
+    const keys = [...new Set(views.flatMap(needsFor).concat(C.lists.directory && !isLeader() ? ["directory"] : []))].filter(k => state.lists[k]);
+    try { await Promise.all(keys.map(load).concat(state.journal ? [] : [loadJournal()])); } catch { return; }
+    const now = Date.now(); views.forEach(v => { state.viewFresh[v] = now; });
+    saveSnapshot();
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (!typing && !state.loading) render();
+  }
+  // A screen already loaded once shows at once from what the app has, then refreshes quietly in the background.
+  state.viewFresh = state.viewFresh || {};
   async function loadView() {
-    state.loading = true; render();
+    const seen = state.viewFresh[state.view];
+    if (seen && state.site) {
+      render();
+      state.viewFresh[state.view] = Date.now();
+      return loadViewNow(true);
+    }
+    return loadViewNow(false);
+  }
+  async function loadViewNow(quiet) {
+    const before = quiet ? JSON.stringify([state.rows, state.journal, state.shared, state.notes]).length : 0;
+    if (!quiet) { state.loading = true; render(); }
     const viewStarted = performance.now(), viewName = state.view;
     try {
       // Leader screens only for leaders; a saved screen from someone else's role falls back to Home.
@@ -27,15 +78,7 @@
           await findLists();
         }
       }
-      let needed = state.view === "leaders" ? ["couples", "participation", "rsvps", "content", "mentorRequests"]
-        : state.view === "mentor" ? ["couples", "participation", "rsvps", "mentorRequests"]
-        : state.view === "checkin" ? ["checkins", "couples"]
-        : state.view === "journal" ? ["couples", "content", "pilotIntake"]
-        : state.view === "orchard" ? ["couples", "content", "pilotIntake"]
-        : state.view === "branch" ? ["couples", "messages", "pilotIntake"]
-        : ["couple", "profile"].includes(state.view) ? ["couples"]
-        : state.view === "grow" ? ["content", "couples", "pilotIntake"]
-        : state.view === "gather" ? ["content", "pilotIntake", "couples"] : ["content", "answers", "couples", "pilotIntake"];
+      let needed = needsFor(state.view);
       // Mentor screens: check the roster first, and skip the mentor-only lists for couples who aren't mentors.
       if (state.view === "mentor" && !isLeader()) {
         await Promise.all([load("couples"), state.lists.directory ? load("directory") : null]);
@@ -55,8 +98,12 @@
       if (["leaders", "grow"].includes(state.view)) loadLeaderVideos();
 
     } catch (error) { state.message = notice(error); }
-    timed(`Whole page: ${viewName}`, viewStarted, 0, "done");
-    state.loading = false; render();
+    timed(`Whole page: ${viewName}`, viewStarted, 0, quiet ? "background" : "done");
+    if (!state.message) { state.viewFresh[viewName] = Date.now(); saveSnapshot(); }
+    if (!quiet) { state.loading = false; render(); return; }
+    // Quiet refresh: redraw only if something changed, and never while the person is typing.
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (state.view === viewName && !typing && JSON.stringify([state.rows, state.journal, state.shared, state.notes]).length !== before) render();
   }
   // The signed-in spouse's side of the couple row, and the other spouse's details.
   const mySide = () => D.side(profile(), state.account?.username, oid()) || "spouse1";

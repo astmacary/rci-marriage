@@ -2,6 +2,7 @@
     if (!state.leaderMode || !isLeader()) return "";
     const mentors = allCouples().filter(m => isMentor(m) && m.itemId !== c.itemId), cur = mentorOf(c);
     return `<section class="card" style="gap:10px">${label("Leader tools")}
+      <button type="button" class="btn ghost" data-live="name-order" data-id="${esc(c.itemId)}" style="align-self:flex-start">Show ${esc(String((spouse2First(c) ? c.spouse1Name : c.spouse2Name) || "the other spouse").split(/\s+/)[0])} first</button>
       <button type="button" class="btn ghost" data-live="toggle-mentor" data-id="${esc(c.itemId)}" style="align-self:flex-start">${isMentor(c) ? "Mentor couple · Remove" : "Mark as mentor couple"}</button>
       ${isMentor(c) ? `<label for="mentor-branch">Branch name</label><div class="row" style="gap:8px"><input type="text" id="mentor-branch" maxlength="60" value="${esc(c.branch || "")}" placeholder="e.g. Olive" style="flex:1"><button type="button" class="btn small-btn" data-live="mentor-branch" data-id="${esc(c.itemId)}">Save</button></div>
         <p class="sub" style="font-size:13px">Saving also moves every couple assigned to them into this Branch.</p>` : `<label for="assign-mentor">Mentor couple</label><div class="row" style="gap:8px"><select id="assign-mentor" style="flex:1">
@@ -17,8 +18,7 @@
     return back + `<section class="card profile-card">
         <div class="cover-wrap">${c.couplePhoto ? `<img alt="Couples photo" data-photo="${esc(c.couplePhoto)}" hidden class="cover"><div class="cover cover-empty">Loading photo…</div>` : `<div class="cover cover-empty">No couples photo yet</div>`}</div>
         <div class="pair">
-          <div class="person">${face(personChain(c.photo1, c.email1 || c.memberEmails?.[0]), c.spouse1Name, 92)}<b>${esc(c.spouse1Name || "—")}</b></div>
-          <div class="person">${face(personChain(c.photo2, c.email2 || c.memberEmails?.[1]), c.spouse2Name, 92)}<b>${esc(c.spouse2Name || "—")}</b></div>
+          ${sides(c).map(n => `<div class="person">${face(personChain(c["photo" + n], c["email" + n] || c.memberEmails?.[n - 1]), c["spouse" + n + "Name"], 92)}<b>${esc(c["spouse" + n + "Name"] || "—")}</b></div>`).join("")}
         </div>
         ${(() => { const full = allCouples().find(x => x.itemId === c.itemId); const viewerMentor = full && mentorOf(full)?.itemId === myCouple()?.itemId;
           const icons = (isLeader() || viewerMentor) && (c.contact || c.gathering) ? `<div class="pref-icons">${c.contact ? `<span title="Preferred contact method">${c.contact === "Call" ? "📞" : c.contact === "Email" ? "✉️" : "💬"} ${esc(c.contact)}</span>` : ""}${c.gathering ? `<span title="Preferred gathering method">${c.gathering === "Virtual" ? "💻" : "🤝"} ${esc(c.gathering)}</span>` : ""}</div>` : "";
@@ -26,7 +26,12 @@
           const contact = isLeader() || viewerMentor ? contactOf(c.itemId) : null;
           const people = contact ? [[contact.spouse1Name, contact.email1, contact.phone1], [contact.spouse2Name, contact.email2, contact.phone2]].filter(([, email, phone]) => email || phone) : [];
           const details = people.length ? `<div class="contact-list" style="display:grid;gap:6px">${people.map(([name, email, phone]) => `<p class="sub" style="margin:0;text-align:center"><b>${esc(String(name || "").split(/\s+/)[0])}</b>${email ? ` · <a href="mailto:${esc(email)}">${esc(email)}</a>` : ""}${phone ? ` · <a href="tel:${esc(phone.replace(/[^\d+]/g, ""))}">${esc(phone)}</a>` : ""}</p>`).join("")}</div>` : "";
-          return (isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? " · " + esc(c.branch) : ""}</p>` : "") + icons + details; })()}
+          const mentor = full && !isMentor(full) ? mentorOf(full) : null;
+          const role = isMentor(full) ? `<p style="text-align:center;margin:0;font-weight:700;color:var(--fig)">Mentor couple${c.branch ? ` of the ${esc(c.branch)} Branch` : ""}</p>`
+            : mentor ? `<p style="text-align:center;margin:0;color:var(--muted)">Mentor couple: <b style="color:var(--fig)">${esc(pairNameOf(mentor))}</b></p>` : "";
+          const food = sides(c).map(n => [c["spouse" + n + "Name"], allergiesOf(full || c, n)]).filter(([, a]) => a);
+          const foodHtml = food.length ? `<div style="display:grid;gap:4px">${food.map(([name, a]) => `<p class="sub" style="margin:0;text-align:center">🍽️ <b>${esc(String(name || "").split(/\s+/)[0])}</b> · Food allergies: ${esc(a)}</p>`).join("")}</div>` : "";
+          return role + icons + details + foodHtml; })()}
         <p class="sub" style="text-align:center;margin:0">${c.anniversary ? `💍 Anniversary: ${esc(longDate(c.anniversary).replace(/, \d{4}$/, ""))}` : "Anniversary not added yet"}</p>
       </section>` + leaderControls(allCouples().find(x => x.itemId === c.itemId) || c);
   }
@@ -53,6 +58,8 @@
         <span style="font-size:16px;word-break:break-all;color:var(--muted)">${esc(state.account?.username || "")}</span>
         <label for="pf-phone">Phone number</label><input id="pf-phone" type="tel" name="phone" maxlength="40" ${state.profileEdit ? "" : "disabled"} value="${esc(myPhone || "")}" placeholder="(555) 555-5555" autocomplete="tel">
         <label for="pf-bday">Birthday</label><input id="pf-bday" type="date" name="birthday" ${state.profileEdit ? "" : "disabled"} value="${esc(myBday || "")}">
+        <label for="pf-allergy">Food allergies</label><input id="pf-allergy" type="text" name="allergies" maxlength="200" ${state.profileEdit ? "" : "disabled"} value="${esc(allergiesOf(c, two ? 2 : 1))}" placeholder="e.g. Peanuts, shellfish (or None)">
+        <p class="sub" style="font-size:13px;margin:-4px 0 0">Your Branch can see this, so meals and gatherings can plan around it.</p>
         ${label("About us", ";margin-top:6px")}
         <label for="pf-anniv">Anniversary date</label><input id="pf-anniv" type="date" name="anniversary" ${state.profileEdit ? "" : "disabled"} value="${esc(c.anniversary || "")}">
         <span style="font-weight:600">Preferred contact method</span>${pills("contact", c.contact, ["Text", "Call", "Email"])}

@@ -46,7 +46,7 @@
     const yearly = ymd => people.flatMap(c => [
       D.sameYearlyDay(c.birthday1, ymd) ? { kind: "birthday", text: `${first(c.spouse1Name) || "Spouse"}’s birthday` } : null,
       D.sameYearlyDay(c.birthday2, ymd) ? { kind: "birthday", text: `${first(c.spouse2Name) || "Spouse"}’s birthday` } : null,
-      D.sameYearlyDay(c.anniversary, ymd) ? { kind: "anniversary", text: `${[first(c.spouse1Name), first(c.spouse2Name)].filter(Boolean).join(" & ") || "Couple"}’s anniversary`, years: Number(ymd.slice(0, 4)) - Number(c.anniversary.slice(0, 4)) } : null
+      D.sameYearlyDay(c.anniversary, ymd) ? { kind: "anniversary", text: `${pairNameOf(c)}’s anniversary`, years: Number(ymd.slice(0, 4)) - Number(c.anniversary.slice(0, 4)) } : null
     ]).filter(Boolean);
     const on = ymd => list.filter(g => g.date <= ymd && ymd <= g.end);
     if (!state.gcal) state.gcal = { month: t.slice(0, 7), sel: t };

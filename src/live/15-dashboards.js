@@ -4,7 +4,7 @@
   const myBranchCouples = () => { const me = myCouple(); if (!me) return [];
     const ids = new Set(menteesOf(me).map(c => c.itemId));
     return allCouples().filter(c => c.itemId !== me.itemId && (ids.has(c.itemId) || (me.branch && c.branch === me.branch && !isMentor(c)))); };
-  const coupleInitials = c => [c.spouse1Name, c.spouse2Name].map(n => String(n || "?").trim()[0] || "?").join("&");
+  const coupleInitials = c => sides(c).map(n => c["spouse" + n + "Name"]).map(n => String(n || "?").trim()[0] || "?").join("&");
   // A couple's round avatar button; pass the signed-in couple's key to mark them as "You".
   const circleOf = (c, mineKey) => { const me = mineKey && c.coupleKey === mineKey;
     return `<button type="button" class="av-btn${me ? " me" : ""}${isMentor(c) ? " mentor" : ""}" data-couple="${esc(c.itemId)}"><span><img alt="" data-photo="${esc(c.couplePhoto || "")}" hidden><b>${esc(coupleInitials(c))}</b></span>${me ? "You" : esc(pairNameOf(c))}</button>`; };
@@ -28,7 +28,8 @@
     const going = ev => new Set(rsvps.filter(r => r.event === ev && (!mentorView || ids.has(String(r.coupleId)))).map(r => String(r.coupleId))).size;
     const keys = new Set(roster.map(c => String(c.coupleKey)));
     const requests = (state.rows.mentorRequests || []).map(item => ({ id: item.id, f: item.fields || {}, at: item.createdDateTime || "" }))
-      .filter(r => !mentorView || keys.has(String(r.f.CoupleKey || ""))).sort((a, b) => b.at.localeCompare(a.at));
+      .map(r => ({ ...r, toLeaders: String(r.f.Title || "").startsWith("leader:") }))
+      .filter(r => !mentorView || (!r.toLeaders && keys.has(String(r.f.CoupleKey || "")))).sort((a, b) => b.at.localeCompare(a.at));
     const open = requests.filter(r => (r.f.Status || "New") !== "Contacted");
     const branches = [...new Set(roster.map(c => c.branch || "Unassigned"))].sort();
     const status = pct => pct >= .8 ? ["Healthy", "good"] : pct >= .4 ? ["Watch", "watch"] : ["Reach out", "reach"];
@@ -54,7 +55,7 @@
     const mentor = `<section class="card dash"><h2>Mentor requests</h2>${state.errors.mentorRequests ? empty(state.errors.mentorRequests) : requests.slice(0, 8).map(r => {
         const c = coupleOf(r.f.CoupleKey), when = r.at ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" }).format(new Date(r.at)) : "";
         const done = (r.f.Status || "New") === "Contacted";
-        return `<div class="req"><div><b>${esc(c ? pairNameOf(c) : r.f.CoupleKey || "Couple")}</b><span class="sub">${esc(r.f.Branch || c?.branch || "")}${when ? " · asked " + esc(when) : ""}</span></div>
+        return `<div class="req"><div><b>${esc(c ? pairNameOf(c) : r.f.CoupleKey || "Couple")}</b><span class="sub">${r.toLeaders ? "<b style=\"color:var(--fig)\">For Pastor Marvin &amp; Ashley</b> · " : ""}${esc(r.f.Branch || c?.branch || "")}${when ? " · asked " + esc(when) : ""}</span></div>
           <button type="button" class="btn ${done ? "" : "ghost"} small-btn" data-live="mentor-contacted" data-id="${esc(r.id)}" ${done ? "disabled" : ""}>${done ? "Contacted ✓" : "Mark contacted"}</button></div>`;
       }).join("") || empty("No mentor requests yet.")}</section>`;
     const events = [["harvest", "Harvest Celebration"], ["retreat", "Marriage Retreat"]];

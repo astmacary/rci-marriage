@@ -1,7 +1,7 @@
   if (window.RCI_APP.DEMO) return;
   const C = window.RCI_CONFIG, D = window.RCIData, esc = D.escape;
   const scopes = ["Sites.ReadWrite.All", "User.Read"];
-  const state = { shared: [], account: null, site: null, lists: {}, rows: {}, errors: {}, loading: false, message: "", view: (() => { try { const v = JSON.parse(localStorage.getItem("rci-marriage-view") || "{}"); return typeof v.view === "string" && v.view ? v.view : "today"; } catch { return "today"; } })(), coupleId: (() => { try { return JSON.parse(localStorage.getItem("rci-marriage-view") || "{}").coupleId || null; } catch { return null; } })(), week: D.weekStart(D.ministryDay()) };
+  const state = { shared: [], account: null, site: null, lists: {}, rows: {}, errors: {}, loading: false, message: "", view: (() => { if (!/[#&?](code|error)=/.test(typeof location === "undefined" ? "" : location.hash + location.search)) return "today"; try { const v = JSON.parse(localStorage.getItem("rci-marriage-view") || "{}"); return typeof v.view === "string" && v.view ? v.view : "today"; } catch { return "today"; } })(), coupleId: (() => { try { return JSON.parse(localStorage.getItem("rci-marriage-view") || "{}").coupleId || null; } catch { return null; } })(), week: D.weekStart(D.ministryDay()) };
   let auth, controller = new AbortController();
   const root = document.getElementById("app");
   const pushApi = D.pushApi, SEASON = D.season;

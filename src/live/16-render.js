@@ -34,7 +34,7 @@
     }, { passive: true });
     addEventListener("touchend", async () => {
       if (y0 == null) return; y0 = null;
-      if (h >= 60 && state.account && !state.loading) { ind.firstChild.textContent = "Refreshing…"; ind.style.height = "48px"; clearPhotos(); await loadView(); }
+      if (h >= 60 && state.account && !state.loading) { ind.firstChild.textContent = "Refreshing…"; ind.style.height = "48px"; clearPhotos(); state.viewFresh = {}; await loadViewNow(false); }
       ind.style.height = "0"; h = 0;
     });
   })();
