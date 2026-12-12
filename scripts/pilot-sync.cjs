@@ -87,6 +87,8 @@ async function managedToken() {
   return (await response.json()).access_token;
 }
 
+// Pastor Marvin & Ashley's Microsoft account IDs (the same leaderIds as config.js); RCI_LEADER_IDS overrides them.
+const LEADER_IDS = String(process.env.RCI_LEADER_IDS || "03cedae8-d903-4a97-aed2-56970713f7dc,3a2ed4d3-ed6a-4a0b-9ab8-cee6fee04c02").split(/[,;\s]+/).filter(Boolean);
 async function sendMarriageNotifications(kind, eventId, recipients) {
   const key = process.env.RCI_MARRIAGE_PUSH_KEY;
   if (!key || !recipients.size) return;
@@ -130,6 +132,8 @@ async function forwardMentorRequests(couples, intake, existing, create) {
     if (!couple || !["mentor-request", "leader-request"].includes(kind) || done.has(title)) continue;
     // A leader request goes to Pastor Marvin & Ashley only; the app hides it from mentor couples.
     await create({ Title: title, CoupleKey: String(couple.data.coupleKey || couple.id), Branch: String(couple.data.branch || ""), Status: "New" });
+    // A phone heads-up for Pastor Marvin & Ashley. A failed send is logged, not retried: the request is on their dashboard.
+    if (kind === "leader-request") await sendMarriageNotifications("leader-request", title, new Set(LEADER_IDS)).catch(error => console.warn("Leader request heads-up", error.message));
   }
 }
 
