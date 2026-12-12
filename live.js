@@ -116,11 +116,25 @@
   const describe = url => { let text = decodeURIComponent(url.pathname).replace(/^\/v1\.0\/sites\/[^/]+/, "").replace(/^.*\/_api\//, "SharePoint: ");
     const names = new Map(Object.entries(state.lists).filter(([, id]) => id).map(([key, id]) => [id, C.lists[key]]));
     return text.split("/").map(part => names.get(part) || part).join("/").replace(/^\/lists\//, "").slice(0, 80); };
+  // Microsoft asks web apps to sign in again about once a day. Like the team apps, go through Microsoft and
+  // come straight back (no password while the Microsoft session lasts) instead of stopping on a sign-in screen.
+  let reauthing = null;
+  function clearStuck() { for (const store of [sessionStorage, localStorage]) { try { store.removeItem("msal.interaction.status"); } catch { /* Storage unavailable. */ } } }
+  async function silentToken(extra = scopes) {
+    try { return await auth.acquireTokenSilent({ scopes: extra, account: state.account }); }
+    catch (error) {
+      if (!reauthing) reauthing = (async () => {
+        const go = () => auth.acquireTokenRedirect({ scopes, account: state.account, loginHint: state.account?.username });
+        try { await go(); } catch (e) { if (e?.errorCode === "interaction_in_progress") { clearStuck(); await go(); } else { reauthing = null; throw error; } }
+      })();
+      await reauthing; return new Promise(() => {}); // the page is leaving for Microsoft
+    }
+  }
   async function graph(path, options = {}) {
     const url = new URL(path, "https://graph.microsoft.com/v1.0/");
     if (url.origin !== "https://graph.microsoft.com" || !(url.pathname.startsWith("/v1.0/sites/") || url.pathname === "/v1.0/me/photo/$value")) throw new Error("Unexpected data destination");
     const started = performance.now();
-    const token = await auth.acquireTokenSilent({ scopes, account: state.account });
+    const token = await silentToken();
     const tokenMs = performance.now() - started;
     const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal,
       headers: { Authorization: `Bearer ${token.accessToken}`, "Content-Type": "application/json", ...options.headers } });
@@ -248,8 +262,21 @@
   function rememberedLists() {
     try { const saved = JSON.parse(localStorage.getItem(listsKey()) || "null"); return saved?.site && saved.lists ? saved : null; } catch { return null; }
   }
+  // A screen already loaded once shows at once from what the app has; it refreshes quietly when older than 45 seconds.
+  state.viewFresh = state.viewFresh || {};
   async function loadView() {
-    state.loading = true; render();
+    const seen = state.viewFresh[state.view];
+    if (seen && state.site) {
+      render();
+      if (Date.now() - seen < 45000) return;
+      state.viewFresh[state.view] = Date.now();
+      return loadViewNow(true);
+    }
+    return loadViewNow(false);
+  }
+  async function loadViewNow(quiet) {
+    const before = quiet ? JSON.stringify([state.rows, state.journal]).length : 0;
+    if (!quiet) { state.loading = true; render(); }
     const viewStarted = performance.now(), viewName = state.view;
     try {
       // Leader screens only for leaders; a saved screen from someone else's role falls back to Home.
@@ -292,8 +319,12 @@
       if (["leaders", "grow"].includes(state.view)) loadLeaderVideos();
 
     } catch (error) { state.message = notice(error); }
-    timed(`Whole page: ${viewName}`, viewStarted, 0, "done");
-    state.loading = false; render();
+    timed(`Whole page: ${viewName}`, viewStarted, 0, quiet ? "background" : "done");
+    if (!state.message) state.viewFresh[viewName] = Date.now();
+    if (!quiet) { state.loading = false; render(); return; }
+    // Quiet refresh: redraw only if something changed, and never while the person is typing.
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (state.view === viewName && !typing && JSON.stringify([state.rows, state.journal]).length !== before) render();
   }
   // The signed-in spouse's side of the couple row, and the other spouse's details.
   const mySide = () => D.side(profile(), state.account?.username, oid()) || "spouse1";
@@ -1260,7 +1291,7 @@
     }, { passive: true });
     addEventListener("touchend", async () => {
       if (y0 == null) return; y0 = null;
-      if (h >= 60 && state.account && !state.loading) { ind.firstChild.textContent = "Refreshing…"; ind.style.height = "48px"; clearPhotos(); await loadView(); }
+      if (h >= 60 && state.account && !state.loading) { ind.firstChild.textContent = "Refreshing…"; ind.style.height = "48px"; clearPhotos(); state.viewFresh = {}; await loadViewNow(false); }
       ind.style.height = "0"; h = 0;
     });
   })();
@@ -1277,7 +1308,7 @@
       finally { state.videoUploading = false; render(); }
       return;
     },
-    "signin": async target => { await auth.loginRedirect({ scopes, redirectUri: C.redirectUri }); },
+    "signin": async target => { clearStuck(); await auth.loginRedirect({ scopes, redirectUri: C.redirectUri }); },
     "timing-toggle": async target => {
       try { if (timingOn()) localStorage.removeItem(timingKey); else localStorage.setItem(timingKey, "1"); } catch { /* Storage unavailable. */ }
       timings.length = 0; render();
@@ -1532,7 +1563,11 @@
   if (!C.clientId) return;
   try {
     auth = new msal.PublicClientApplication({ auth: { clientId: C.clientId, authority: `https://login.microsoftonline.com/${C.tenantId}`, redirectUri: C.redirectUri, navigateToLoginRequestUrl: false }, cache: { cacheLocation: "localStorage" } });
-    await auth.initialize(); const result = await auth.handleRedirectPromise();
+    await auth.initialize();
+    if (!/[#&?](code|error)=/.test(location.hash + location.search)) clearStuck();
+    let result = null;
+    try { result = await auth.handleRedirectPromise(); }
+    catch (e) { if (e?.errorCode === "interaction_in_progress") { clearStuck(); result = await auth.handleRedirectPromise(); } else throw e; }
     state.account = result?.account || auth.getAllAccounts().find(account => account.tenantId === C.tenantId) || null;
     if (state.account) { auth.setActiveAccount(state.account); await checkPush(); await loadView(); celebrateOpening(); }
   } catch (error) { state.message = notice(error); }
